@@ -1,6 +1,6 @@
 # Standalone deployment
 
-This bundle contains the executable server JAR, the compiled web application, an Nginx server block, and a systemd unit. It requires a Linux host with Java 21 and Nginx; Docker and GHCR are not needed.
+This bundle contains the executable server JAR, the standalone JavaScript web application, an Nginx server block, and a systemd unit. It requires a Linux host with Java 21 and Nginx; Docker and GHCR are not needed.
 
 1. Extract the release archive and install the server and static files:
 

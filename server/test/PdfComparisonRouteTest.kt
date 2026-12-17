@@ -12,10 +12,17 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.server.testing.testApplication
 import java.awt.Color
 import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.Base64
 import javax.imageio.ImageIO
+import org.apache.pdfbox.pdmodel.PDDocument
+import org.apache.pdfbox.pdmodel.PDPage
+import org.apache.pdfbox.pdmodel.PDPageContentStream
+import org.apache.pdfbox.pdmodel.common.PDRectangle
+import org.apache.pdfbox.pdmodel.font.PDType1Font
+import org.apache.pdfbox.pdmodel.font.Standard14Fonts
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -59,6 +66,24 @@ class PdfComparisonRouteTest {
         assertTrue(body.contains("\"beforeTextHighlights\":[{"))
         assertTrue(body.contains("\"afterTextHighlights\":[{"))
         assertFalse(body.contains("\"visualEqual\":true"))
+    }
+
+    @Test
+    fun `given one changed character when compared then only its bounds are highlighted`() = testApplication {
+        application { module() }
+
+        val response = client.post("/compare") {
+            setBody(multipart(textPdf("UNCHANGED 1"), textPdf("UNCHANGED 2")))
+        }
+
+        assertEquals(HttpStatusCode.OK, response.status)
+        val body = response.bodyAsText()
+        val beforeWidths = highlightWidths(body, "beforeTextHighlights")
+        val afterWidths = highlightWidths(body, "afterTextHighlights")
+        assertTrue(beforeWidths.isNotEmpty())
+        assertTrue(afterWidths.isNotEmpty())
+        assertTrue(beforeWidths.max() < 0.04, "before highlight should not span the unchanged text")
+        assertTrue(afterWidths.max() < 0.04, "after highlight should not span the unchanged text")
     }
 
     @Test
@@ -201,6 +226,35 @@ class PdfComparisonRouteTest {
         val projectRoot = generateSequence(Path.of(System.getProperty("user.dir")).toAbsolutePath()) { it.parent }
             .first { Files.exists(it.resolve("project.yaml")) }
         return Files.readAllBytes(projectRoot.resolve("server/test/resources/sample-pdfs/$name"))
+    }
+
+    private fun textPdf(text: String): ByteArray {
+        val output = ByteArrayOutputStream()
+        PDDocument().use { document ->
+            val page = PDPage(PDRectangle.LETTER)
+            document.addPage(page)
+            PDPageContentStream(document, page).use { content ->
+                content.beginText()
+                content.setFont(PDType1Font(Standard14Fonts.FontName.HELVETICA), 18f)
+                content.newLineAtOffset(50f, 700f)
+                content.showText(text)
+                content.endText()
+            }
+            document.save(output)
+        }
+        return output.toByteArray()
+    }
+
+    private fun highlightWidths(responseBody: String, fieldName: String): List<Double> {
+        val highlights = Regex("\\\"$fieldName\\\":\\[(.*?)]")
+            .find(responseBody)
+            ?.groupValues
+            ?.get(1)
+            ?: return emptyList()
+        return Regex("\\\"width\\\":([0-9.eE+-]+)")
+            .findAll(highlights)
+            .map { it.groupValues[1].toDouble() }
+            .toList()
     }
 
     private fun decodedPng(responseBody: String, fieldName: String) =

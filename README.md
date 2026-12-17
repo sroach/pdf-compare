@@ -1,13 +1,10 @@
 # PDF Compare
 
-Compare PDF text and page appearance in a browser, with PDF processing performed by a Kotlin/JVM Ktor server. The web app is
-compiled to WebAssembly using the [Kotlin Toolchain](https://kotlin-toolchain.org/latest/).
+Compare PDF text and page appearance in a browser, with PDF processing performed by a Kotlin/JVM Ktor server. The standalone
+browser app is plain JavaScript and static assets; it requires no Kotlin/Wasm runtime or frontend build step.
 
-- [/app/shared](./app/shared) holds the code shared across your applications — Compose UI,
-  business logic, and platform-specific implementations. [src](./app/shared/src) is for common code; the
-  sibling `src@<platform>` folders (for example `src@android`) hold code compiled only for the platform named in the
-  folder.
-- [/app/webApp](./app/webApp) contains the web application, compiled to WebAssembly with Kotlin/Wasm.
+- [/app/jsApp](./app/jsApp) contains the standalone JavaScript frontend, served directly as static files.
+- [/app/shared](./app/shared) and [/app/webApp](./app/webApp) contain the existing Kotlin/Compose WebAssembly implementation.
 - [/core](./core) holds the code shared across the project.
 - [/server](./server) contains the Ktor server application.
 
@@ -16,22 +13,22 @@ on first use. Build the whole project with `./kotlin build`.
 
 ## Run the web app and server
 
-Start the server and web app in separate terminals from the project root:
+Start the server and static JavaScript app in separate terminals from the project root:
 
 1. Start the comparison server: `./kotlin run -m server` — it listens on `http://localhost:8091`.
-2. Start the browser app: `./kotlin run -m webApp` — open `http://localhost:8080`.
+2. Serve the frontend: `python3 -m http.server 8080 --directory app/jsApp` — open `http://localhost:8080`.
 
-The browser app uses the same-origin `/compare` endpoint by default, which works when the web app is served through the
-deployment Nginx configuration below. For local development, set the comparison server URL under **Advanced settings** to
-`http://localhost:8091/compare`. The web app uses port `8080` by default; if it is occupied, run
-`./kotlin run -m webApp --port=8081` and open `http://localhost:8081`.
+The app uses the same-origin `/compare` endpoint by default, which works when it is served through the deployment Nginx
+configuration below. For local development, set the comparison server URL under **Advanced settings** to
+`http://localhost:8091/compare`. If port `8080` is occupied, start the frontend with
+`python3 -m http.server 8081 --directory app/jsApp` and open `http://localhost:8081`.
 
 ## Container deployment
 
 The GitHub Actions workflow publishes two GHCR images for each `vX.Y.Z` tag:
 
 - `ghcr.io/OWNER/REPOSITORY-server` runs the Ktor API on port `8091`.
-- `ghcr.io/OWNER/REPOSITORY-web` serves the WebAssembly frontend with Nginx and proxies `/compare` and `/render-page` to
+- `ghcr.io/OWNER/REPOSITORY-web` serves the JavaScript frontend with Nginx and proxies `/compare` and `/render-page` to
   the server container. The Nginx upload limit is set to `22m` for the two-PDF requests.
 
 Run both images with Docker Compose, replacing the image repository and version with the values you published:
@@ -61,7 +58,9 @@ Replace `1.2.3` with the release version. See the included `README.md` for netwo
 
 Each `vX.Y.Z` tag attaches `pdf-compare-server-vX.Y.Z.jar` to the GitHub Release. This executable JAR contains only the Ktor server/API, not the browser frontend. It requires Java 21 and can be started with `java -jar pdf-compare-server-vX.Y.Z.jar`.
 
-For a complete Docker-free deployment, use `pdf-compare-vX.Y.Z-standalone.tar.gz` instead. It contains the server JAR, compiled web frontend, a systemd unit, and an Nginx configuration. Nginx is needed to serve the frontend and proxy `/compare` and `/render-page` to the server; adjust the included configuration for your domain/TLS and allow `22m` request bodies. Follow the archive's included `README.md` to install and start everything.
+For a complete Docker-free deployment, use `pdf-compare-vX.Y.Z-standalone.tar.gz` instead. It contains the server JAR, static JavaScript frontend, a systemd unit, and an Nginx configuration. Nginx is needed to serve the frontend and proxy `/compare` and `/render-page` to the server; adjust the included configuration for your domain/TLS and allow `22m` request bodies. Follow the archive's included `README.md` to install and start everything.
+
+To deploy only the frontend alongside an already-running server, download `pdf-compare-vX.Y.Z-web.tar.gz`. It contains the JavaScript app's static files, the Nginx configuration, and instructions; the API server must be reachable at `127.0.0.1:8091` from Nginx.
 
 ## Using the comparison workspace
 
@@ -97,7 +96,7 @@ The browser uses it to fetch higher-resolution page images on demand in non-PDF.
 
 ## Testing
 
-Run the project's tests with `./kotlin test`, or `./kotlin test -m <module>` for a single module.
+Run the Kotlin tests with `./kotlin test`, or `./kotlin test -m <module>` for a single module. Run the frontend API tests with `npm test --prefix app/jsApp` (Node.js 22+).
 
 ## License
 

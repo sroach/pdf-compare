@@ -14,8 +14,14 @@ jobs:
     steps:
       - name: Check out source
         uses: actions/checkout@v6
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
       - name: Run tests
-        run: ./kotlin test
+        run: |
+          ./kotlin test
+          npm test --prefix app/jsApp
 
   publish:
     needs: verify
@@ -28,9 +34,9 @@ jobs:
       - name: Check out source
         uses: actions/checkout@v6
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@v4
       - name: Log in to GHCR
-        uses: docker/login-action@v3
+        uses: docker/login-action@v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -40,7 +46,7 @@ jobs:
 
       - name: Generate server image metadata
         id: server-meta
-        uses: docker/metadata-action@v5
+        uses: docker/metadata-action@v6
         with:
           images: ${{ env.IMAGE_BASE }}-server
           tags: |
@@ -49,7 +55,7 @@ jobs:
             type=semver,pattern={{major}}
             type=raw,value=latest
       - name: Build and push server image
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: .
           file: Dockerfile.server
@@ -61,7 +67,7 @@ jobs:
 
       - name: Generate web image metadata
         id: web-meta
-        uses: docker/metadata-action@v5
+        uses: docker/metadata-action@v6
         with:
           images: ${{ env.IMAGE_BASE }}-web
           tags: |
@@ -70,7 +76,7 @@ jobs:
             type=semver,pattern={{major}}
             type=raw,value=latest
       - name: Build and push web image
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: .
           file: Dockerfile.web
@@ -100,20 +106,26 @@ jobs:
         run: docker build --file Dockerfile.server --tag "pdf-compare-server:${IMAGE_VERSION}" --tag pdf-compare-server:latest .
       - name: Build web image
         run: docker build --file Dockerfile.web --tag "pdf-compare-web:${IMAGE_VERSION}" --tag pdf-compare-web:latest .
-      - name: Build standalone server and web app
+      - name: Build standalone server
         run: |
           ./kotlin package -m server -p jvm -v release -f executable-jar
-          ./kotlin build -m webApp -p wasmJs -v release
           cp build/tasks/_server_executableJarJvm/server-jvm-executable.jar "pdf-compare-server-${GITHUB_REF_NAME}.jar"
       - name: Assemble standalone deployment package
         run: |
           mkdir -p standalone-package/web
           cp build/tasks/_server_executableJarJvm/server-jvm-executable.jar standalone-package/server.jar
-          cp -R build/tasks/_webApp_buildWasmJsAppWasmJsRelease/. standalone-package/web/
+          cp app/jsApp/index.html app/jsApp/app.js app/jsApp/api.js app/jsApp/highlights.js app/jsApp/styles.css standalone-package/web/
           cp deploy/standalone-nginx.conf standalone-package/nginx.conf
           cp deploy/standalone-deployment.md standalone-package/README.md
           cp deploy/standalone.service standalone-package/pdf-compare.service
           tar -czf "pdf-compare-${GITHUB_REF_NAME}-standalone.tar.gz" -C standalone-package .
+      - name: Assemble web deployment package
+        run: |
+          mkdir -p web-package/web
+          cp app/jsApp/index.html app/jsApp/app.js app/jsApp/api.js app/jsApp/highlights.js app/jsApp/styles.css web-package/web/
+          cp deploy/standalone-nginx.conf web-package/nginx.conf
+          cp deploy/web-deployment.md web-package/README.md
+          tar -czf "pdf-compare-${GITHUB_REF_NAME}-web.tar.gz" -C web-package .
       - name: Assemble deployment package
         run: |
           mkdir -p deployment-package
@@ -131,3 +143,4 @@ jobs:
             pdf-compare-server-${{ github.ref_name }}.jar
             pdf-compare-${{ github.ref_name }}-deployment.tar.gz
             pdf-compare-${{ github.ref_name }}-standalone.tar.gz
+            pdf-compare-${{ github.ref_name }}-web.tar.gz
