@@ -15,6 +15,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlin.math.abs
 import kotlin.math.ceil
+import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
 private const val RENDER_DPI = 72f
@@ -300,16 +301,22 @@ internal class PdfComparisonService {
 
         for (y in 0 until height) {
             for (x in 0 until width) {
-                val beforeContainsPixel = before != null && x < before.width && y < before.height
-                val afterContainsPixel = after != null && x < after.width && y < after.height
-                val differs = !beforeContainsPixel || !afterContainsPixel ||
-                    pixelsDiffer(before.getRGB(x, y), after.getRGB(x, y))
+                val beforePixel = if (before != null && x < before.width && y < before.height) {
+                    before.getRGB(x, y)
+                } else {
+                    null
+                }
+                val afterPixel = if (after != null && x < after.width && y < after.height) {
+                    after.getRGB(x, y)
+                } else {
+                    null
+                }
+                val differs = beforePixel == null || afterPixel == null || pixelsDiffer(beforePixel, afterPixel)
+                val contextPixel = afterPixel ?: beforePixel ?: MATCH_COLOR
                 if (differs) {
                     changedPixels++
-                    differenceImage.setRGB(x, y, DIFFERENCE_COLOR)
-                } else {
-                    differenceImage.setRGB(x, y, MATCH_COLOR)
                 }
+                differenceImage.setRGB(x, y, if (differs) tintDifference(contextPixel) else contextPixel)
             }
         }
 
@@ -337,11 +344,21 @@ internal class PdfComparisonService {
         return maxOf(redDifference, greenDifference, blueDifference) > COLOR_DIFFERENCE_THRESHOLD
     }
 
+    private fun tintDifference(pixel: Int): Int {
+        val red = blendChannel(pixel shr 16 and 0xFF, 0xFF)
+        val green = blendChannel(pixel shr 8 and 0xFF, 0)
+        val blue = blendChannel(pixel and 0xFF, 0)
+        return (red shl 16) or (green shl 8) or blue
+    }
+
+    private fun blendChannel(original: Int, highlight: Int): Int =
+        (original * (1 - DIFFERENCE_HIGHLIGHT_OPACITY) + highlight * DIFFERENCE_HIGHLIGHT_OPACITY).roundToInt()
+
     private fun normalizeText(text: String): String = text.replace(Regex("\\s+"), " ").trim()
 
     private companion object {
-        const val DIFFERENCE_COLOR = -0x10000
         const val MATCH_COLOR = -0x1
+        const val DIFFERENCE_HIGHLIGHT_OPACITY = 0.25f
     }
 }
 

@@ -82,6 +82,9 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlinx.browser.document
 import kotlinx.browser.window
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import org.jetbrains.compose.resources.decodeToImageBitmap
 import org.w3c.dom.HTMLInputElement
 import kotlin.io.encoding.Base64
@@ -98,11 +101,13 @@ private val WorkspaceMuted = Color(0xFF64748B)
 private val WorkspaceGreen = Color(0xFF16A34A)
 private val WorkspaceRed = Color(0xFFDC2626)
 private val WorkspaceAmber = Color(0xFFD97706)
+private const val PDF_JS_RENDER_ZOOM_HEADROOM = 3f
 
 private enum class ComparisonViewMode(val label: String) {
     SIDE_BY_SIDE("Side by side"),
     OVERLAY("Overlay"),
     TEXT_DIFF("Text diff"),
+    PDF_JS("PDF.js"),
 }
 
 private enum class PageFitMode(val label: String) {
@@ -160,6 +165,8 @@ internal fun PdfComparisonWorkspace(state: PdfComparisonUiState, viewModel: PdfC
                     )
                     ComparisonResults(
                         result = result,
+                        beforeUpload = state.before,
+                        afterUpload = state.after,
                         highResolutionPages = state.highResolutionPages,
                         loadingHighResolutionPage = state.loadingHighResolutionPage,
                         highResolutionErrorPage = state.highResolutionErrorPage,
@@ -515,6 +522,8 @@ private fun FileNameStatus(label: String, name: String, modifier: Modifier = Mod
 @Composable
 private fun ComparisonResults(
     result: PdfComparison,
+    beforeUpload: PdfUpload?,
+    afterUpload: PdfUpload?,
     highResolutionPages: Map<Int, PdfHighResolutionPage>,
     loadingHighResolutionPage: Int?,
     highResolutionErrorPage: Int?,
@@ -542,8 +551,8 @@ private fun ComparisonResults(
     val textDiffCount = result.pages.count { it.textChanged }
     val visualDiffCount = result.pages.count { it.visualChanged }
 
-    LaunchedEffect(result, page.pageNumber) {
-        onRequestHighResolutionPage(page.pageNumber)
+    LaunchedEffect(result, page.pageNumber, viewMode) {
+        if (viewMode != ComparisonViewMode.PDF_JS) onRequestHighResolutionPage(page.pageNumber)
     }
 
     BoxWithConstraints(
@@ -606,6 +615,8 @@ private fun ComparisonResults(
                 )
                 PageReviewCanvas(
                     page = page,
+                    beforeUpload = beforeUpload,
+                    afterUpload = afterUpload,
                     highResolutionPage = highResolutionPage,
                     isHighResolutionLoading = loadingHighResolutionPage == page.pageNumber,
                     highResolutionErrorMessage = pageRenderError,
@@ -935,6 +946,8 @@ private fun FitToggleButton(mode: PageFitMode, selected: Boolean, onFitChange: (
 @Composable
 private fun PageReviewCanvas(
     page: PdfPageComparison,
+    beforeUpload: PdfUpload?,
+    afterUpload: PdfUpload?,
     highResolutionPage: PdfHighResolutionPage?,
     isHighResolutionLoading: Boolean,
     highResolutionErrorMessage: String?,
@@ -953,6 +966,53 @@ private fun PageReviewCanvas(
             .background(ViewerCanvas)
             .padding(16.dp),
     ) {
+        val panelWidth = maxWidth / 2
+        val targetWidthPx = with(LocalDensity.current) {
+            (panelWidth * PDF_JS_RENDER_ZOOM_HEADROOM).roundToPx().coerceAtLeast(1).toDouble()
+        }
+        var pdfJsPreview by remember(page.pageNumber, beforeUpload, afterUpload) {
+            mutableStateOf<PdfJsPagePreview?>(null)
+        }
+        var isPdfJsLoading by remember(page.pageNumber, beforeUpload, afterUpload) { mutableStateOf(false) }
+        var pdfJsError by remember(page.pageNumber, beforeUpload, afterUpload) { mutableStateOf<String?>(null) }
+
+        LaunchedEffect(viewMode, page.pageNumber, beforeUpload, afterUpload, targetWidthPx) {
+            if (viewMode != ComparisonViewMode.PDF_JS) return@LaunchedEffect
+            val beforeFile = beforeUpload?.file
+            val afterFile = afterUpload?.file
+            if (beforeFile == null || afterFile == null) {
+                pdfJsError = "Select both PDFs to render this page with PDF.js."
+                return@LaunchedEffect
+            }
+
+            isPdfJsLoading = true
+            pdfJsError = null
+            pdfJsPreview = null
+            try {
+                val (beforeImage, afterImage) = coroutineScope {
+                    val before = async {
+                        if (page.beforePngBase64 == null) null
+                        else renderPdfJsPage(beforeFile, page.pageNumber, targetWidthPx)
+                    }
+                    val after = async {
+                        if (page.afterPngBase64 == null) null
+                        else renderPdfJsPage(afterFile, page.pageNumber, targetWidthPx)
+                    }
+                    before.await() to after.await()
+                }
+                pdfJsPreview = PdfJsPagePreview(
+                    beforeImageBase64 = beforeImage,
+                    afterImageBase64 = afterImage,
+                )
+            } catch (exception: CancellationException) {
+                throw exception
+            } catch (exception: Exception) {
+                pdfJsError = exception.message ?: "Unable to render this page with PDF.js."
+            } finally {
+                isPdfJsLoading = false
+            }
+        }
+
         when (viewMode) {
             ComparisonViewMode.SIDE_BY_SIDE -> Row(
                 modifier = Modifier.fillMaxSize(),
@@ -1022,8 +1082,52 @@ private fun PageReviewCanvas(
             }
 
             ComparisonViewMode.TEXT_DIFF -> TextDiffReview(page = page, modifier = Modifier.fillMaxSize())
+
+            ComparisonViewMode.PDF_JS -> {
+                when {
+                    isPdfJsLoading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Text("Rendering selected page with PDF.js…", color = WorkspaceMuted)
+                    }
+
+                    pdfJsError != null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Text(pdfJsError ?: "PDF.js rendering failed.", color = WorkspaceMuted)
+                    }
+
+                    pdfJsPreview != null -> Row(
+                        modifier = Modifier.fillMaxSize(),
+                        horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    ) {
+                        PageImagePanel(
+                            label = "Before · PDF.js",
+                            pageNumber = page.pageNumber,
+                            imageBase64 = pdfJsPreview?.beforeImageBase64,
+                            highlights = page.beforeTextHighlights,
+                            highlightColor = WorkspaceRed,
+                            fitMode = fitMode,
+                            zoom = zoom,
+                            pan = pan,
+                            onPanBy = onPanBy,
+                            modifier = Modifier.weight(1f),
+                        )
+                        PageImagePanel(
+                            label = "After · PDF.js",
+                            pageNumber = page.pageNumber,
+                            imageBase64 = pdfJsPreview?.afterImageBase64,
+                            highlights = page.afterTextHighlights,
+                            highlightColor = WorkspaceGreen,
+                            fitMode = fitMode,
+                            zoom = zoom,
+                            pan = pan,
+                            onPanBy = onPanBy,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+
+                    else -> Unit
+                }
+            }
         }
-        when {
+        if (viewMode != ComparisonViewMode.PDF_JS) when {
             isHighResolutionLoading -> Surface(
                 modifier = Modifier.align(Alignment.TopCenter).padding(8.dp),
                 color = Color.White.copy(alpha = 0.94f),

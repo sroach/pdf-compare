@@ -81,10 +81,18 @@ class PdfComparisonRouteTest {
         assertNotNull(encodedDifference)
         val differenceImage = ImageIO.read(ByteArrayInputStream(Base64.getDecoder().decode(encodedDifference)))
         assertNotNull(differenceImage)
+        val afterImage = decodedPng(body, "afterPngBase64")
+        assertNotNull(afterImage)
         assertTrue(
             (0 until differenceImage.height).any { y ->
-                (0 until differenceImage.width).any { x -> differenceImage.getRGB(x, y) == Color.RED.rgb }
+                (0 until differenceImage.width).any { x ->
+                    val diffPixel = Color(differenceImage.getRGB(x, y))
+                    val pagePixel = Color(afterImage.getRGB(x, y))
+                    diffPixel.red > diffPixel.green && diffPixel.red < 255 &&
+                        pagePixel.red < 200 && pagePixel.green < 200 && pagePixel.blue < 200
+                }
             },
+            "changed text should remain visible beneath a translucent diff highlight",
         )
     }
 

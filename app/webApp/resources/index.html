@@ -5,6 +5,25 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>pdf-compare</title>
     <link type="text/css" rel="stylesheet" href="styles.css">
+    <script type="module">
+        const pdfjsVersion = "6.5.438";
+        const pdfjsBaseUrl = `https://cdn.jsdelivr.net/npm/pdfjs-dist@${pdfjsVersion}/build`;
+        let pdfjsReady;
+        window.loadPdfJs = () => {
+            if (!pdfjsReady) {
+                pdfjsReady = import(`${pdfjsBaseUrl}/pdf.mjs`)
+                    .then((pdfjs) => {
+                        pdfjs.GlobalWorkerOptions.workerSrc = `${pdfjsBaseUrl}/pdf.worker.mjs`;
+                        return pdfjs;
+                    })
+                    .catch((error) => {
+                        pdfjsReady = undefined;
+                        throw error;
+                    });
+            }
+            return pdfjsReady;
+        };
+    </script>
 </head>
 <body style="text-align: center; align-content: center">
 <svg xmlns="http://www.w3.org/2000/svg" width="40" height="40" viewBox="0 0 50 50" role="presentation">
