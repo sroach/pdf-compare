@@ -1,0 +1,19 @@
+[Unit]
+Description=PDF Compare server
+After=network.target
+
+[Service]
+Type=simple
+User=pdf-compare
+Group=pdf-compare
+WorkingDirectory=/opt/pdf-compare
+ExecStart=/usr/bin/java -jar /opt/pdf-compare/server.jar
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target
