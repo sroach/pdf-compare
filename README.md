@@ -21,9 +21,29 @@ Start the server and web app in separate terminals from the project root:
 1. Start the comparison server: `./kotlin run -m server` — it listens on `http://localhost:8091`.
 2. Start the browser app: `./kotlin run -m webApp` — open `http://localhost:8080`.
 
-The browser app sends comparisons to `http://localhost:8091/compare` by default. Change the comparison server URL under
-**Advanced settings** if the server is hosted elsewhere. The web app uses port `8080` by default; if it is occupied, run
+The browser app uses the same-origin `/compare` endpoint by default, which works when the web app is served through the
+deployment Nginx configuration below. For local development, set the comparison server URL under **Advanced settings** to
+`http://localhost:8091/compare`. The web app uses port `8080` by default; if it is occupied, run
 `./kotlin run -m webApp --port=8081` and open `http://localhost:8081`.
+
+## Container deployment
+
+The GitHub Actions workflow publishes two GHCR images for each `vX.Y.Z` tag:
+
+- `ghcr.io/OWNER/REPOSITORY-server` runs the Ktor API on port `8091`.
+- `ghcr.io/OWNER/REPOSITORY-web` serves the WebAssembly frontend with Nginx and proxies `/compare` and `/render-page` to
+  the server container. The Nginx upload limit is set to `22m` for the two-PDF requests.
+
+Run both images with Docker Compose, replacing the image repository and version with the values you published:
+
+```sh
+GHCR_IMAGE=ghcr.io/OWNER/REPOSITORY IMAGE_VERSION=1.2.3 docker compose -f deploy/compose.yaml up -d
+```
+
+The web container binds to `127.0.0.1:8080` by default; point your host Nginx TLS virtual host at that address. The API
+container is only reachable on the Compose network. Set `WEB_PORT` to change the local web port, or
+`WEB_BIND_ADDRESS=0.0.0.0` if you intentionally want to expose it directly. Make the GHCR packages public in GitHub
+package settings if unauthenticated server pulls are required.
 
 ## Using the comparison workspace
 

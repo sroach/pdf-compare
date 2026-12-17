@@ -12,7 +12,7 @@ import kotlinx.coroutines.launch
 
 private const val MAX_HIGH_RESOLUTION_CACHED_PAGES = 2
 
-internal const val DEFAULT_COMPARISON_SERVER_URL = "http://localhost:8091/compare"
+internal const val DEFAULT_COMPARISON_SERVER_URL = "/compare"
 
 internal data class PdfComparisonUiState(
     val serverUrl: String = DEFAULT_COMPARISON_SERVER_URL,

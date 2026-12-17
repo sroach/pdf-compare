@@ -1,0 +1,14 @@
+services:
+  server:
+    image: "${GHCR_IMAGE:?Set GHCR_IMAGE}-server:${IMAGE_VERSION:-latest}"
+    restart: unless-stopped
+    expose:
+      - "8091"
+
+  web:
+    image: "${GHCR_IMAGE:?Set GHCR_IMAGE}-web:${IMAGE_VERSION:-latest}"
+    restart: unless-stopped
+    depends_on:
+      - server
+    ports:
+      - "${WEB_BIND_ADDRESS:-127.0.0.1}:${WEB_PORT:-8080}:80"
