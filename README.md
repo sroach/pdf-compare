@@ -1,7 +1,7 @@
-# Kotlin Multiplatform project
+# PDF Compare
 
-This project is targeting Web (Wasm), Server (Ktor), built with
-the [Kotlin Toolchain](https://kotlin-toolchain.org/latest/).
+Compare PDF text and page appearance in a browser, with PDF processing performed by a Kotlin/JVM Ktor server. The web app is
+compiled to WebAssembly using the [Kotlin Toolchain](https://kotlin-toolchain.org/latest/).
 
 - [/app/shared](./app/shared) holds the code shared across your applications — Compose UI,
   business logic, and platform-specific implementations. [src](./app/shared/src) is for common code; the
@@ -11,21 +11,33 @@ the [Kotlin Toolchain](https://kotlin-toolchain.org/latest/).
 - [/core](./core) holds the code shared across the project.
 - [/server](./server) contains the Ktor server application.
 
-The `kotlin` (macOS/Linux) and `kotlin.bat` (Windows) scripts in the project root are self-bootstrapping wrappers for
-the Kotlin Toolchain: they download the pinned toolchain version on first use, so no separate installation is required.
-Build the whole project with `./kotlin build`.
+The `kotlin` (macOS/Linux) and `kotlin.bat` (Windows) scripts in the project root bootstrap the pinned Kotlin Toolchain
+on first use. Build the whole project with `./kotlin build`.
 
-### Running
+## Run the web app and server
 
-Run each module from the command line:
+Start the server and web app in separate terminals from the project root:
 
-- Web app: `./kotlin run -m webApp`
-- Server: `./kotlin run -m server`
+1. Start the comparison server: `./kotlin run -m server` — it listens on `http://localhost:8091`.
+2. Start the browser app: `./kotlin run -m webApp` — open `http://localhost:8080`.
 
-The browser UI defaults to `http://localhost:8091/compare` for the comparison server. If the server is hosted elsewhere,
-change the comparison server URL in the UI. The server allows cross-origin requests for the browser upload flow.
+The browser app sends comparisons to `http://localhost:8091/compare` by default. Change the comparison server URL under
+**Advanced settings** if the server is hosted elsewhere. The web app uses port `8080` by default; if it is occupied, run
+`./kotlin run -m webApp --port=8081` and open `http://localhost:8081`.
 
-### PDF comparison
+## Using the comparison workspace
+
+- Add one PDF to **Before PDF** and one to **After PDF** by dropping each file into its upload zone or browsing for it.
+- Select **Compare PDFs** to upload both documents and run the server-side comparison.
+- Review results in side-by-side, overlay, text-diff, or PDF.js view. Navigate pages, zoom, fit, and pan around the pages.
+- The PDF.js view renders the selected pages in the browser from the chosen local files. It loads PDF.js `6.5.438` and its
+  matching worker from jsDelivr, so a network connection to that CDN is needed when PDF.js is first used. The PDFs are still
+  uploaded to the configured comparison server when you compare them.
+- The server uses 72 DPI for initial page previews and visual comparison. It renders the selected page pair on demand at
+  up to 144 DPI for sharper inspection; the actual DPI is reduced when needed to stay within the render dimension and
+  pixel limits. This server-rendered enhancement is separate from the PDF.js view.
+
+## PDF comparison API
 
 The server accepts two PDF files as multipart fields named `before` and `after` at `POST /compare`:
 
@@ -36,16 +48,19 @@ curl -X POST http://localhost:8091/compare \
 ```
 
 The JSON response reports text equality after whitespace normalization, visual equality, per-page text changes,
-pixel-difference percentages, and a Base64-encoded PNG difference image (`differencePngBase64`, changed pixels in red
-and matching pixels in white). A pixel counts as changed when any RGB channel differs by more than 16. Each upload is
-limited to 10 MiB; PDFs are limited to 30 pages and 2048-point page dimensions. Example PDFs and comparison scenarios are in
+pixel-difference percentages, and a Base64-encoded PNG difference image (`differencePngBase64`). Changed pixels retain
+the underlying page content with a translucent red tint; matching pixels retain their original appearance. A pixel counts
+as changed when any RGB channel differs by more than 16. Each upload is limited to 10 MiB; PDFs are limited to 30 pages
+and 2048-point page dimensions. Example PDFs and comparison scenarios are in
 [`server/test/resources/sample-pdfs`](./server/test/resources/sample-pdfs/README.md).
 
-### Testing
+The `POST /render-page` endpoint accepts the same `before` and `after` multipart PDF fields plus a `pageNumber` field.
+The browser uses it to fetch higher-resolution page images on demand in non-PDF.js viewer modes.
+
+## Testing
 
 Run the project's tests with `./kotlin test`, or `./kotlin test -m <module>` for a single module.
 
----
+## License
 
-Learn more
-about [Kotlin Multiplatform](https://www.jetbrains.com/help/kotlin-multiplatform-dev/get-started.html), [Kotlin Toolchain](https://kotlin-toolchain.org/latest/), [Compose Multiplatform](https://kotlinlang.org/compose-multiplatform/), [Kotlin/Wasm](https://kotl.in/wasm/), [Ktor](https://ktor.io/).
+This project is licensed under the [MIT License](./LICENSE).
