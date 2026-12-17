@@ -1,4 +1,4 @@
-name: Publish GHCR images
+name: Publish deployment artifacts
 
 on:
   pull_request:
@@ -79,3 +79,53 @@ jobs:
           labels: ${{ steps.web-meta.outputs.labels }}
           cache-from: type=gha,scope=web
           cache-to: type=gha,mode=max,scope=web
+
+  release-package:
+    needs: verify
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v6
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Set image version
+        run: echo "IMAGE_VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
+      - name: Build server image
+        run: docker build --file Dockerfile.server --tag "pdf-compare-server:${IMAGE_VERSION}" --tag pdf-compare-server:latest .
+      - name: Build web image
+        run: docker build --file Dockerfile.web --tag "pdf-compare-web:${IMAGE_VERSION}" --tag pdf-compare-web:latest .
+      - name: Build standalone server and web app
+        run: |
+          ./kotlin package -m server -p jvm -v release -f executable-jar
+          ./kotlin build -m webApp -p wasmJs -v release
+      - name: Assemble standalone deployment package
+        run: |
+          mkdir -p standalone-package/web
+          cp build/tasks/_server_executableJarJvm/server-jvm-executable.jar standalone-package/server.jar
+          cp -R build/tasks/_webApp_buildWasmJsAppWasmJsRelease/. standalone-package/web/
+          cp deploy/standalone-nginx.conf standalone-package/nginx.conf
+          cp deploy/standalone-deployment.md standalone-package/README.md
+          cp deploy/standalone.service standalone-package/pdf-compare.service
+          tar -czf "pdf-compare-${GITHUB_REF_NAME}-standalone.tar.gz" -C standalone-package .
+      - name: Assemble deployment package
+        run: |
+          mkdir -p deployment-package
+          docker save --output deployment-package/images.tar \
+            "pdf-compare-server:${IMAGE_VERSION}" pdf-compare-server:latest \
+            "pdf-compare-web:${IMAGE_VERSION}" pdf-compare-web:latest
+          cp deploy/compose.manual.yaml deployment-package/compose.yaml
+          cp deploy/manual-deployment.md deployment-package/README.md
+          tar -czf "pdf-compare-${GITHUB_REF_NAME}-deployment.tar.gz" -C deployment-package .
+      - name: Publish deployment package to GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            pdf-compare-${{ github.ref_name }}-deployment.tar.gz
+            pdf-compare-${{ github.ref_name }}-standalone.tar.gz

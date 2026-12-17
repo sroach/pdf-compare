@@ -45,6 +45,22 @@ The web container binds to `127.0.0.1:8080` by default; point your host Nginx TL
 change the local web port, or `WEB_BIND_ADDRESS=0.0.0.0` if you intentionally want to expose it directly. Make the GHCR
 packages public in GitHub package settings if unauthenticated server pulls are required.
 
+For manual deployments without pulling images from GHCR, each `vX.Y.Z` tag also attaches
+`pdf-compare-vX.Y.Z-deployment.tar.gz` to its GitHub Release. The archive contains both container images, a Compose file,
+and deployment instructions. Download and extract it, then load the images and start the stack:
+
+```sh
+tar -xzf pdf-compare-v1.2.3-deployment.tar.gz
+docker load --input images.tar
+IMAGE_VERSION=1.2.3 docker compose --file compose.yaml up --detach
+```
+
+Replace `1.2.3` with the release version. See the included `README.md` for network exposure and shutdown instructions.
+
+## Standalone release
+
+Each `vX.Y.Z` tag also attaches `pdf-compare-vX.Y.Z-standalone.tar.gz` to the GitHub Release. This bundle contains the executable server JAR and compiled web app, plus a systemd unit and Nginx configuration for installing directly on a Linux host. It requires Java 21 and Nginx, but does not require Docker or GHCR. Download and extract the archive, then follow its included `README.md` to install and start the service.
+
 ## Using the comparison workspace
 
 - Add one PDF to **Before PDF** and one to **After PDF** by dropping each file into its upload zone or browsing for it.
