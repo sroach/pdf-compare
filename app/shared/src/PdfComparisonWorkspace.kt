@@ -160,6 +160,11 @@ internal fun PdfComparisonWorkspace(state: PdfComparisonUiState, viewModel: PdfC
                     )
                     ComparisonResults(
                         result = result,
+                        highResolutionPages = state.highResolutionPages,
+                        loadingHighResolutionPage = state.loadingHighResolutionPage,
+                        highResolutionErrorPage = state.highResolutionErrorPage,
+                        highResolutionErrorMessage = state.highResolutionErrorMessage,
+                        onRequestHighResolutionPage = viewModel::loadHighResolutionPage,
                         modifier = Modifier.weight(1f),
                     )
                 } else {
@@ -508,7 +513,15 @@ private fun FileNameStatus(label: String, name: String, modifier: Modifier = Mod
 }
 
 @Composable
-private fun ComparisonResults(result: PdfComparison, modifier: Modifier = Modifier) {
+private fun ComparisonResults(
+    result: PdfComparison,
+    highResolutionPages: Map<Int, PdfHighResolutionPage>,
+    loadingHighResolutionPage: Int?,
+    highResolutionErrorPage: Int?,
+    highResolutionErrorMessage: String?,
+    onRequestHighResolutionPage: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+) {
     if (result.pages.isEmpty()) {
         Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Text("No page results were returned.", color = WorkspaceMuted)
@@ -524,8 +537,14 @@ private fun ComparisonResults(result: PdfComparison, modifier: Modifier = Modifi
     var sidebarExpanded by remember(result) { mutableStateOf(true) }
     var overlayOpacity by remember(result) { mutableFloatStateOf(0.5f) }
     val page = result.pages[selectedPageIndex.coerceIn(result.pages.indices)]
+    val highResolutionPage = highResolutionPages[page.pageNumber]
+    val pageRenderError = highResolutionErrorMessage.takeIf { highResolutionErrorPage == page.pageNumber }
     val textDiffCount = result.pages.count { it.textChanged }
     val visualDiffCount = result.pages.count { it.visualChanged }
+
+    LaunchedEffect(result, page.pageNumber) {
+        onRequestHighResolutionPage(page.pageNumber)
+    }
 
     BoxWithConstraints(
         modifier = modifier
@@ -587,6 +606,9 @@ private fun ComparisonResults(result: PdfComparison, modifier: Modifier = Modifi
                 )
                 PageReviewCanvas(
                     page = page,
+                    highResolutionPage = highResolutionPage,
+                    isHighResolutionLoading = loadingHighResolutionPage == page.pageNumber,
+                    highResolutionErrorMessage = pageRenderError,
                     viewMode = viewMode,
                     fitMode = fitMode,
                     zoom = zoom,
@@ -913,6 +935,9 @@ private fun FitToggleButton(mode: PageFitMode, selected: Boolean, onFitChange: (
 @Composable
 private fun PageReviewCanvas(
     page: PdfPageComparison,
+    highResolutionPage: PdfHighResolutionPage?,
+    isHighResolutionLoading: Boolean,
+    highResolutionErrorMessage: String?,
     viewMode: ComparisonViewMode,
     fitMode: PageFitMode,
     zoom: Float,
@@ -936,7 +961,7 @@ private fun PageReviewCanvas(
                 PageImagePanel(
                     label = "Before",
                     pageNumber = page.pageNumber,
-                    imageBase64 = page.beforePngBase64,
+                    imageBase64 = highResolutionPage?.beforePngBase64 ?: page.beforePngBase64,
                     highlights = page.beforeTextHighlights,
                     highlightColor = WorkspaceRed,
                     fitMode = fitMode,
@@ -948,7 +973,7 @@ private fun PageReviewCanvas(
                 PageImagePanel(
                     label = "After",
                     pageNumber = page.pageNumber,
-                    imageBase64 = page.afterPngBase64,
+                    imageBase64 = highResolutionPage?.afterPngBase64 ?: page.afterPngBase64,
                     highlights = page.afterTextHighlights,
                     highlightColor = WorkspaceGreen,
                     fitMode = fitMode,
@@ -985,6 +1010,7 @@ private fun PageReviewCanvas(
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     OverlayPagePanel(
                         page = page,
+                        highResolutionPage = highResolutionPage,
                         fitMode = fitMode,
                         zoom = zoom,
                         pan = pan,
@@ -996,6 +1022,49 @@ private fun PageReviewCanvas(
             }
 
             ComparisonViewMode.TEXT_DIFF -> TextDiffReview(page = page, modifier = Modifier.fillMaxSize())
+        }
+        when {
+            isHighResolutionLoading -> Surface(
+                modifier = Modifier.align(Alignment.TopCenter).padding(8.dp),
+                color = Color.White.copy(alpha = 0.94f),
+                shape = RoundedCornerShape(6.dp),
+                shadowElevation = 1.dp,
+            ) {
+                Text(
+                    "Loading sharper preview…",
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = WorkspaceMuted,
+                )
+            }
+
+            highResolutionPage != null -> Surface(
+                modifier = Modifier.align(Alignment.TopCenter).padding(8.dp),
+                color = Color.White.copy(alpha = 0.94f),
+                shape = RoundedCornerShape(6.dp),
+                shadowElevation = 1.dp,
+            ) {
+                Text(
+                    "Sharper preview · ${highResolutionPage.dpi.toInt()} DPI",
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = WorkspaceMuted,
+                )
+            }
+
+            highResolutionErrorMessage != null -> Surface(
+                modifier = Modifier.align(Alignment.TopCenter).padding(8.dp),
+                color = Color.White.copy(alpha = 0.94f),
+                shape = RoundedCornerShape(6.dp),
+                shadowElevation = 1.dp,
+            ) {
+                Text(
+                    "Sharper preview unavailable; showing standard resolution.",
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = WorkspaceMuted,
+                )
+            }
         }
         if (page.visualChanged) {
             page.differencePngBase64?.let { differenceImage ->
@@ -1067,6 +1136,7 @@ private fun PageImagePanel(
 @Composable
 private fun OverlayPagePanel(
     page: PdfPageComparison,
+    highResolutionPage: PdfHighResolutionPage?,
     fitMode: PageFitMode,
     zoom: Float,
     pan: Offset,
@@ -1074,8 +1144,10 @@ private fun OverlayPagePanel(
     onPanBy: (Offset) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val beforeBitmap = remember(page.beforePngBase64) { page.beforePngBase64?.let(::decodeWorkspacePng) }
-    val afterBitmap = remember(page.afterPngBase64) { page.afterPngBase64?.let(::decodeWorkspacePng) }
+    val beforeImageBase64 = highResolutionPage?.beforePngBase64 ?: page.beforePngBase64
+    val afterImageBase64 = highResolutionPage?.afterPngBase64 ?: page.afterPngBase64
+    val beforeBitmap = remember(beforeImageBase64) { beforeImageBase64?.let(::decodeWorkspacePng) }
+    val afterBitmap = remember(afterImageBase64) { afterImageBase64?.let(::decodeWorkspacePng) }
     val canvasWidth = maxOf(beforeBitmap?.width ?: 0, afterBitmap?.width ?: 0).coerceAtLeast(1)
     val canvasHeight = maxOf(beforeBitmap?.height ?: 0, afterBitmap?.height ?: 0).coerceAtLeast(1)
     BoxWithConstraints(modifier = modifier) {

@@ -44,6 +44,32 @@ internal fun Route.pdfComparisonRoute(comparisonService: PdfComparisonService) {
 
         call.respondText(result.toJson(), ContentType.Application.Json)
     }
+
+    post("/render-page") {
+        if (!call.request.contentType().match(ContentType.MultiPart.FormData)) {
+            call.respondError(HttpStatusCode.BadRequest, "Expected a multipart/form-data request")
+            return@post
+        }
+
+        val upload = try {
+            call.readRenderPageUpload()
+        } catch (exception: UploadRequestException) {
+            call.respondError(exception.status, exception.message ?: "Invalid PDF upload")
+            return@post
+        } catch (exception: IOException) {
+            call.respondError(HttpStatusCode.BadRequest, "Unable to read multipart upload")
+            return@post
+        }
+
+        val result = try {
+            comparisonService.renderSelectedPage(upload.before, upload.after, upload.pageNumber)
+        } catch (exception: PdfComparisonException) {
+            call.respondError(HttpStatusCode.BadRequest, exception.message ?: "Unable to render PDF page")
+            return@post
+        }
+
+        call.respondText(result.toJson(), ContentType.Application.Json)
+    }
 }
 
 private suspend fun ApplicationCall.readPdfUploads(): PdfUploads {
@@ -75,6 +101,58 @@ private suspend fun ApplicationCall.readPdfUploads(): PdfUploads {
     return PdfUploads(before = uploads.getValue("before"), after = uploads.getValue("after"))
 }
 
+private suspend fun ApplicationCall.readRenderPageUpload(): RenderPageUpload {
+    val uploads = mutableMapOf<String, ByteArray>()
+    var pageNumberValue: String? = null
+    receiveMultipart().forEachPart { part ->
+        try {
+            when (part) {
+                is PartData.FileItem -> {
+                    val name = part.name ?: throw UploadRequestException(
+                        HttpStatusCode.BadRequest,
+                        "PDF file parts must be named before or after",
+                    )
+                    if (name !in requiredUploadNames) {
+                        throw UploadRequestException(HttpStatusCode.BadRequest, "Unexpected PDF file field: $name")
+                    }
+                    if (name in uploads) {
+                        throw UploadRequestException(HttpStatusCode.BadRequest, "Duplicate PDF file field: $name")
+                    }
+                    uploads[name] = part.provider().readLimitedBytes()
+                }
+
+                is PartData.FormItem -> {
+                    if (part.name != "pageNumber") {
+                        throw UploadRequestException(HttpStatusCode.BadRequest, "Unexpected form field: ${part.name}")
+                    }
+                    if (pageNumberValue != null) {
+                        throw UploadRequestException(HttpStatusCode.BadRequest, "Duplicate pageNumber field")
+                    }
+                    pageNumberValue = part.value
+                }
+
+                else -> throw UploadRequestException(HttpStatusCode.BadRequest, "Only PDF files and pageNumber are accepted")
+            }
+        } finally {
+            part.release()
+        }
+    }
+
+    if (uploads.keys != requiredUploadNames) {
+        throw UploadRequestException(HttpStatusCode.BadRequest, "Upload both before and after PDF files")
+    }
+    val pageNumber = pageNumberValue?.toIntOrNull()
+        ?: throw UploadRequestException(HttpStatusCode.BadRequest, "Provide a valid pageNumber")
+    if (pageNumber <= 0) {
+        throw UploadRequestException(HttpStatusCode.BadRequest, "pageNumber must be greater than zero")
+    }
+    return RenderPageUpload(
+        before = uploads.getValue("before"),
+        after = uploads.getValue("after"),
+        pageNumber = pageNumber,
+    )
+}
+
 private suspend fun ByteReadChannel.readLimitedBytes(): ByteArray {
     val output = ByteArrayOutputStream()
     val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
@@ -99,5 +177,7 @@ private suspend fun ApplicationCall.respondError(status: HttpStatusCode, message
 }
 
 private data class PdfUploads(val before: ByteArray, val after: ByteArray)
+
+private data class RenderPageUpload(val before: ByteArray, val after: ByteArray, val pageNumber: Int)
 
 private class UploadRequestException(val status: HttpStatusCode, message: String) : Exception(message)

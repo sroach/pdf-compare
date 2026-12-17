@@ -3,11 +3,14 @@ package gy.roach.pdfcompare
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+
+private const val MAX_HIGH_RESOLUTION_CACHED_PAGES = 2
 
 internal const val DEFAULT_COMPARISON_SERVER_URL = "http://localhost:8091/compare"
 
@@ -18,23 +21,102 @@ internal data class PdfComparisonUiState(
     val isComparing: Boolean = false,
     val errorMessage: String? = null,
     val result: PdfComparison? = null,
+    val highResolutionPages: Map<Int, PdfHighResolutionPage> = emptyMap(),
+    val loadingHighResolutionPage: Int? = null,
+    val highResolutionErrorPage: Int? = null,
+    val highResolutionErrorMessage: String? = null,
 )
 
-internal class PdfComparisonViewModel(private val comparePdfs: ComparePdfsUseCase) : ViewModel() {
+internal class PdfComparisonViewModel(
+    private val comparePdfs: ComparePdfsUseCase,
+    private val renderPdfPage: RenderPdfPageUseCase,
+) : ViewModel() {
 
     private val _state = MutableStateFlow(PdfComparisonUiState())
     val state: StateFlow<PdfComparisonUiState> = _state.asStateFlow()
+    private var pageRenderJob: Job? = null
+    private var pageRenderRequestId = 0
 
     fun updateServerUrl(serverUrl: String) {
         _state.update { it.copy(serverUrl = serverUrl, errorMessage = null) }
     }
 
     fun selectBefore(file: PdfUpload) {
-        _state.update { it.copy(before = file, errorMessage = null, result = null) }
+        cancelPageRender()
+        _state.update {
+            it.copy(
+                before = file,
+                errorMessage = null,
+                result = null,
+                highResolutionPages = emptyMap(),
+                loadingHighResolutionPage = null,
+                highResolutionErrorPage = null,
+                highResolutionErrorMessage = null,
+            )
+        }
     }
 
     fun selectAfter(file: PdfUpload) {
-        _state.update { it.copy(after = file, errorMessage = null, result = null) }
+        cancelPageRender()
+        _state.update {
+            it.copy(
+                after = file,
+                errorMessage = null,
+                result = null,
+                highResolutionPages = emptyMap(),
+                loadingHighResolutionPage = null,
+                highResolutionErrorPage = null,
+                highResolutionErrorMessage = null,
+            )
+        }
+    }
+
+    fun loadHighResolutionPage(pageNumber: Int) {
+        val current = _state.value
+        if (pageNumber <= 0 || current.result?.pages?.none { it.pageNumber == pageNumber } != false) return
+        if (pageNumber in current.highResolutionPages || current.loadingHighResolutionPage == pageNumber) return
+        val before = current.before ?: return
+        val after = current.after ?: return
+        if (current.serverUrl.isBlank()) return
+
+        cancelPageRender()
+        val requestId = ++pageRenderRequestId
+        _state.update {
+            it.copy(
+                loadingHighResolutionPage = pageNumber,
+                highResolutionErrorPage = null,
+                highResolutionErrorMessage = null,
+            )
+        }
+        pageRenderJob = viewModelScope.launch {
+            try {
+                val renderedPage = renderPdfPage(before, after, pageNumber, current.serverUrl.trim())
+                if (requestId == pageRenderRequestId) {
+                    _state.update {
+                        it.copy(
+                            highResolutionPages = it.highResolutionPages.cacheMostRecent(pageNumber, renderedPage),
+                            loadingHighResolutionPage = null,
+                            highResolutionErrorPage = null,
+                            highResolutionErrorMessage = null,
+                        )
+                    }
+                    pageRenderJob = null
+                }
+            } catch (exception: CancellationException) {
+                throw exception
+            } catch (exception: Exception) {
+                if (requestId == pageRenderRequestId) {
+                    _state.update {
+                        it.copy(
+                            loadingHighResolutionPage = null,
+                            highResolutionErrorPage = pageNumber,
+                            highResolutionErrorMessage = exception.message ?: "Unable to render a sharper page preview",
+                        )
+                    }
+                    pageRenderJob = null
+                }
+            }
+        }
     }
 
     fun compare() {
@@ -48,7 +130,18 @@ internal class PdfComparisonViewModel(private val comparePdfs: ComparePdfsUseCas
         }
 
         val serverUrl = current.serverUrl.trim()
-        _state.update { it.copy(isComparing = true, errorMessage = null, result = null) }
+        cancelPageRender()
+        _state.update {
+            it.copy(
+                isComparing = true,
+                errorMessage = null,
+                result = null,
+                highResolutionPages = emptyMap(),
+                loadingHighResolutionPage = null,
+                highResolutionErrorPage = null,
+                highResolutionErrorMessage = null,
+            )
+        }
         viewModelScope.launch {
             try {
                 val result = comparePdfs(before, after, serverUrl)
@@ -65,4 +158,19 @@ internal class PdfComparisonViewModel(private val comparePdfs: ComparePdfsUseCas
             }
         }
     }
+
+    private fun cancelPageRender() {
+        pageRenderRequestId++
+        pageRenderJob?.cancel()
+        pageRenderJob = null
+    }
 }
+
+private fun Map<Int, PdfHighResolutionPage>.cacheMostRecent(
+    pageNumber: Int,
+    renderedPage: PdfHighResolutionPage,
+): Map<Int, PdfHighResolutionPage> = (this + (pageNumber to renderedPage))
+    .entries
+    .toList()
+    .takeLast(MAX_HIGH_RESOLUTION_CACHED_PAGES)
+    .associate { it.key to it.value }

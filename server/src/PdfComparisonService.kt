@@ -15,10 +15,14 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlin.math.abs
 import kotlin.math.ceil
+import kotlin.math.sqrt
 
 private const val RENDER_DPI = 72f
+private const val HIGH_RESOLUTION_DPI = 144f
 private const val MAX_PAGE_COUNT = 30
 private const val MAX_RENDER_DIMENSION = 2048
+private const val MAX_HIGH_RESOLUTION_DIMENSION = 4096
+private const val MAX_HIGH_RESOLUTION_TOTAL_PIXELS = 12_000_000.0
 private const val MAX_TOTAL_PAGE_PIXELS = 30_000_000L
 private const val COLOR_DIFFERENCE_THRESHOLD = 16
 private const val MAX_TEXT_DIFF_CELLS = 1_000_000L
@@ -42,6 +46,58 @@ internal class PdfComparisonService {
                 throw PdfComparisonException("Unable to read one of the uploaded PDFs")
             }
         }
+
+    suspend fun renderSelectedPage(
+        beforeBytes: ByteArray,
+        afterBytes: ByteArray,
+        pageNumber: Int,
+    ): HighResolutionPage = withContext(Dispatchers.IO) {
+        try {
+            Loader.loadPDF(beforeBytes).use { before ->
+                Loader.loadPDF(afterBytes).use { after ->
+                    validateDocument(before)
+                    validateDocument(after)
+                    renderSelectedPage(before, after, pageNumber)
+                }
+            }
+        } catch (exception: PdfComparisonException) {
+            throw exception
+        } catch (exception: IOException) {
+            throw PdfComparisonException("Unable to read one of the uploaded PDFs")
+        }
+    }
+
+    private fun renderSelectedPage(before: PDDocument, after: PDDocument, pageNumber: Int): HighResolutionPage {
+        val pageIndex = pageNumber - 1
+        if (pageIndex < 0 || pageIndex >= maxOf(before.numberOfPages, after.numberOfPages)) {
+            throw PdfComparisonException("Requested page does not exist in either PDF")
+        }
+
+        val beforeSize = pageSize(before, pageIndex)
+        val afterSize = pageSize(after, pageIndex)
+        val dpi = highResolutionDpi(beforeSize, afterSize)
+        val beforeImage = beforeSize?.let { PDFRenderer(before).renderImageWithDPI(pageIndex, dpi, ImageType.RGB) }
+        val afterImage = afterSize?.let { PDFRenderer(after).renderImageWithDPI(pageIndex, dpi, ImageType.RGB) }
+        return HighResolutionPage(
+            pageNumber = pageNumber,
+            dpi = dpi.toDouble(),
+            beforeWidth = beforeImage?.width,
+            beforeHeight = beforeImage?.height,
+            afterWidth = afterImage?.width,
+            afterHeight = afterImage?.height,
+            beforePngBase64 = beforeImage?.let(::encodePng),
+            afterPngBase64 = afterImage?.let(::encodePng),
+        )
+    }
+
+    private fun highResolutionDpi(beforeSize: PageSize?, afterSize: PageSize?): Float {
+        val pageSizes = listOfNotNull(beforeSize, afterSize)
+        val largestDimension = pageSizes.maxOf { maxOf(it.width, it.height) }
+        val totalSourcePixels = pageSizes.sumOf { it.width * it.height }
+        val dimensionLimitedDpi = (MAX_HIGH_RESOLUTION_DIMENSION * RENDER_DPI / largestDimension).toFloat()
+        val pixelLimitedDpi = (sqrt(MAX_HIGH_RESOLUTION_TOTAL_PIXELS / totalSourcePixels) * RENDER_DPI).toFloat()
+        return minOf(HIGH_RESOLUTION_DPI, dimensionLimitedDpi, pixelLimitedDpi).coerceAtLeast(RENDER_DPI)
+    }
 
     private fun compareDocuments(before: PDDocument, after: PDDocument): PdfComparisonResult {
         val beforeTexts = extractPageTexts(before)
@@ -336,6 +392,25 @@ internal data class PdfPageComparison(
     val differencePercent: Double,
     val differencePngBase64: String?,
 )
+
+internal data class HighResolutionPage(
+    val pageNumber: Int,
+    val dpi: Double,
+    val beforeWidth: Int?,
+    val beforeHeight: Int?,
+    val afterWidth: Int?,
+    val afterHeight: Int?,
+    val beforePngBase64: String?,
+    val afterPngBase64: String?,
+) {
+    fun toJson(): String = buildString {
+        append("{\"pageNumber\":$pageNumber,\"dpi\":$dpi")
+        append(",\"beforeWidth\":${beforeWidth.toJsonValue()},\"beforeHeight\":${beforeHeight.toJsonValue()}")
+        append(",\"afterWidth\":${afterWidth.toJsonValue()},\"afterHeight\":${afterHeight.toJsonValue()}")
+        append(",\"beforePngBase64\":${beforePngBase64.toJsonValue()}")
+        append(",\"afterPngBase64\":${afterPngBase64.toJsonValue()}}")
+    }
+}
 
 internal class PdfComparisonException(message: String) : Exception(message)
 

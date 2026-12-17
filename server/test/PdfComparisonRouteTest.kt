@@ -106,6 +106,57 @@ class PdfComparisonRouteTest {
     }
 
     @Test
+    fun `given a selected page when rendered on demand then high resolution PNGs are returned`() = testApplication {
+        application { module() }
+        val pdf = samplePdf("reference.pdf")
+        val comparisonResponse = client.post("/compare") {
+            setBody(multipart(pdf, pdf))
+        }
+        val preview = decodedPng(comparisonResponse.bodyAsText(), "beforePngBase64")
+        assertNotNull(preview)
+
+        val response = client.post("/render-page") {
+            setBody(multipart(pdf, pdf, pageNumber = 1))
+        }
+
+        assertEquals(HttpStatusCode.OK, response.status)
+        val body = response.bodyAsText()
+        val renderedBefore = decodedPng(body, "beforePngBase64")
+        val renderedAfter = decodedPng(body, "afterPngBase64")
+        assertNotNull(renderedBefore)
+        assertNotNull(renderedAfter)
+        assertTrue(renderedBefore.width > preview.width)
+        assertTrue(renderedBefore.height > preview.height)
+        assertTrue(body.contains("\"pageNumber\":1"))
+        assertTrue(body.contains("\"dpi\":"))
+    }
+
+    @Test
+    fun `given a page missing from the before PDF when rendered then only the after image is returned`() = testApplication {
+        application { module() }
+
+        val response = client.post("/render-page") {
+            setBody(multipart(samplePdf("reference.pdf"), samplePdf("extra-page.pdf"), pageNumber = 2))
+        }
+
+        assertEquals(HttpStatusCode.OK, response.status)
+        val body = response.bodyAsText()
+        assertTrue(body.contains("\"beforePngBase64\":null"))
+        assertNotNull(decodedPng(body, "afterPngBase64"))
+    }
+
+    @Test
+    fun `given an out of range page number when rendered then bad request is returned`() = testApplication {
+        application { module() }
+
+        val response = client.post("/render-page") {
+            setBody(multipart(samplePdf("reference.pdf"), samplePdf("reference.pdf"), pageNumber = 2))
+        }
+
+        assertEquals(HttpStatusCode.BadRequest, response.status)
+    }
+
+    @Test
     fun `given invalid PDF upload when compared then bad request is returned`() = testApplication {
         application { module() }
 
@@ -116,8 +167,9 @@ class PdfComparisonRouteTest {
         assertEquals(HttpStatusCode.BadRequest, response.status)
     }
 
-    private fun multipart(before: ByteArray, after: ByteArray) = MultiPartFormDataContent(
+    private fun multipart(before: ByteArray, after: ByteArray, pageNumber: Int? = null) = MultiPartFormDataContent(
         formData {
+            pageNumber?.let { append("pageNumber", it.toString()) }
             append(
                 "before",
                 before,

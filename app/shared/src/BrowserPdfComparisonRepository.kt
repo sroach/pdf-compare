@@ -62,6 +62,64 @@ internal class BrowserPdfComparisonRepository : PdfComparisonRepository {
             continuation.invokeOnCancellation { request.abort() }
             if (continuation.isActive) request.send(formData)
         }
+
+    override suspend fun renderPage(
+        before: PdfUpload,
+        after: PdfUpload,
+        pageNumber: Int,
+        serverUrl: String,
+    ): PdfHighResolutionPage = suspendCancellableCoroutine { continuation ->
+        val request = XMLHttpRequest()
+        val formData = FormData()
+        formData.append("before", before.file, before.name)
+        formData.append("after", after.file, after.name)
+        formData.append("pageNumber", pageNumber.toString())
+
+        request.open("POST", highResolutionPageUrl(serverUrl))
+        request.onload = {
+            if (continuation.isActive) {
+                val status = request.status.toInt()
+                if (status in 200..299) {
+                    try {
+                        continuation.resume(parseHighResolutionPageResponse(request.responseText))
+                    } catch (exception: CancellationException) {
+                        throw exception
+                    } catch (_: Exception) {
+                        continuation.resumeWithException(
+                            ComparisonRequestException("The server returned an invalid page render response"),
+                        )
+                    }
+                } else {
+                    val detail = serverErrorMessage(request.responseText)
+                    continuation.resumeWithException(
+                        ComparisonRequestException(detail ?: "Page render failed with HTTP $status"),
+                    )
+                }
+            }
+        }
+        request.onerror = {
+            if (continuation.isActive) {
+                continuation.resumeWithException(
+                    ComparisonRequestException(
+                        "Could not reach the comparison server. Check the URL and server CORS configuration.",
+                    ),
+                )
+            }
+        }
+        request.onabort = {
+            if (continuation.isActive) {
+                continuation.resumeWithException(ComparisonRequestException("The page render request was aborted"))
+            }
+        }
+        continuation.invokeOnCancellation { request.abort() }
+        if (continuation.isActive) request.send(formData)
+    }
+}
+
+private fun highResolutionPageUrl(serverUrl: String): String {
+    val url = serverUrl.trimEnd('/')
+    val serverPath = if (url.endsWith("/compare")) url.removeSuffix("/compare") else url
+    return "$serverPath/render-page"
 }
 
 internal class ComparisonRequestException(message: String) : Exception(message)

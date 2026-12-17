@@ -94,4 +94,27 @@ class PdfComparisonResponseTest {
         assertEquals(emptyList(), page.beforeTextHighlights)
         assertEquals(listOf(PdfTextHighlight(0.25, 0.3, 0.1, 0.02)), page.afterTextHighlights)
     }
+
+    @Test
+    fun `given high resolution page JSON when parsed then image data and DPI are preserved`() {
+        val response = """
+            {
+              "pageNumber": 3,
+              "dpi": 144.0,
+              "beforeWidth": 1224,
+              "beforeHeight": 1584,
+              "afterWidth": null,
+              "afterHeight": null,
+              "beforePngBase64": "YmVmb3Jl",
+              "afterPngBase64": null
+            }
+        """.trimIndent()
+
+        val page = parseHighResolutionPageResponse(response)
+
+        assertEquals(3, page.pageNumber)
+        assertEquals(144.0, page.dpi)
+        assertEquals("YmVmb3Jl", page.beforePngBase64)
+        assertNull(page.afterPngBase64)
+    }
 }

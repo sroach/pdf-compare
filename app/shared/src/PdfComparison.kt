@@ -36,15 +36,37 @@ internal data class PdfPageComparison(
     val afterTextHighlights: List<PdfTextHighlight>,
 )
 
+internal data class PdfHighResolutionPage(
+    val pageNumber: Int,
+    val dpi: Double,
+    val beforePngBase64: String?,
+    val afterPngBase64: String?,
+)
+
 internal data class PdfTextHighlight(val x: Double, val y: Double, val width: Double, val height: Double)
 
 internal interface PdfComparisonRepository {
     suspend fun compare(before: PdfUpload, after: PdfUpload, serverUrl: String): PdfComparison
+    suspend fun renderPage(
+        before: PdfUpload,
+        after: PdfUpload,
+        pageNumber: Int,
+        serverUrl: String,
+    ): PdfHighResolutionPage
 }
 
 internal class ComparePdfsUseCase(private val repository: PdfComparisonRepository) {
     suspend operator fun invoke(before: PdfUpload, after: PdfUpload, serverUrl: String): PdfComparison =
         repository.compare(before, after, serverUrl)
+}
+
+internal class RenderPdfPageUseCase(private val repository: PdfComparisonRepository) {
+    suspend operator fun invoke(
+        before: PdfUpload,
+        after: PdfUpload,
+        pageNumber: Int,
+        serverUrl: String,
+    ): PdfHighResolutionPage = repository.renderPage(before, after, pageNumber, serverUrl)
 }
 
 internal fun parsePdfComparisonResponse(responseBody: String): PdfComparison {
@@ -56,6 +78,16 @@ internal fun parsePdfComparisonResponse(responseBody: String): PdfComparison {
         textEqual = root.requiredBoolean("textEqual"),
         visualEqual = root.requiredBoolean("visualEqual"),
         pages = pages,
+    )
+}
+
+internal fun parseHighResolutionPageResponse(responseBody: String): PdfHighResolutionPage {
+    val root = Json.parseToJsonElement(responseBody).jsonObject
+    return PdfHighResolutionPage(
+        pageNumber = root.requiredInt("pageNumber"),
+        dpi = root.requiredDouble("dpi"),
+        beforePngBase64 = root["beforePngBase64"].nullableString(),
+        afterPngBase64 = root["afterPngBase64"].nullableString(),
     )
 }
 

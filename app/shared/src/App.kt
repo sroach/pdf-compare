@@ -63,7 +63,11 @@ import kotlin.io.encoding.ExperimentalEncodingApi
 
 private val pdfComparisonViewModelFactory = viewModelFactory {
     initializer {
-        PdfComparisonViewModel(ComparePdfsUseCase(BrowserPdfComparisonRepository()))
+        val repository = BrowserPdfComparisonRepository()
+        PdfComparisonViewModel(
+            comparePdfs = ComparePdfsUseCase(repository),
+            renderPdfPage = RenderPdfPageUseCase(repository),
+        )
     }
 }
 
