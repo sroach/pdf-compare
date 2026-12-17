@@ -1,0 +1,561 @@
+import { comparePdfs, DEFAULT_COMPARE_URL, renderPage } from "./api.js";
+import { renderPageSurface } from "./highlights.js";
+
+const PDFJS_VERSION = "6.5.438";
+const PDFJS_BASE_URL = `https://cdn.jsdelivr.net/npm/pdfjs-dist@${PDFJS_VERSION}/build`;
+const STORAGE_KEY = "pdf-compare-server-url";
+const root = document.querySelector("#app");
+
+const state = {
+    before: null,
+    after: null,
+    result: null,
+    serverUrl: readServerUrl(),
+    error: "",
+    isComparing: false,
+    editingFiles: false,
+    settingsOpen: false,
+    mode: "side-by-side",
+    selectedPageIndex: 0,
+    fit: "page",
+    zoom: 1,
+    overlayOpacity: 0.5,
+    sidebarCollapsed: false,
+    highResolutionPages: new Map(),
+    highResolutionLoading: null,
+    highResolutionError: "",
+    pdfJsPages: new Map(),
+    pdfJsLoading: null,
+    pdfJsError: "",
+    panX: 0,
+    panY: 0,
+};
+
+let pdfJsPromise;
+let highResolutionRequest = 0;
+let pdfJsRequest = 0;
+let dragState = null;
+
+function readServerUrl() {
+    try {
+        return localStorage.getItem(STORAGE_KEY) || DEFAULT_COMPARE_URL;
+    } catch {
+        return DEFAULT_COMPARE_URL;
+    }
+}
+
+function escapeHtml(value) {
+    return String(value ?? "").replace(/[&<>"']/g, (character) => ({
+        "&": "&amp;",
+        "<": "&lt;",
+        ">": "&gt;",
+        '"': "&quot;",
+        "'": "&#39;",
+    })[character]);
+}
+
+function formatFileSize(bytes) {
+    if (bytes < 1024) return `${bytes} B`;
+    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function currentPage() {
+    return state.result?.pages[state.selectedPageIndex] ?? null;
+}
+
+function invalidatePageRenders() {
+    highResolutionRequest += 1;
+    pdfJsRequest += 1;
+    state.highResolutionLoading = null;
+    state.highResolutionError = "";
+    state.pdfJsLoading = null;
+    state.pdfJsError = "";
+}
+
+function fileCard(label, side, file) {
+    const selected = file
+        ? `<span class="file-name">${escapeHtml(file.name)}</span><span class="file-meta">${formatFileSize(file.size)} · PDF selected</span>`
+        : `<span class="file-name">Drop a PDF here or browse</span><span class="file-meta">PDF documents only</span>`;
+    return `<label class="upload-card ${file ? "has-file" : ""}" data-drop="${side}">
+        <input type="file" accept="application/pdf,.pdf" data-file="${side}" ${state.isComparing ? "disabled" : ""}>
+        <span class="upload-label">${label}</span>
+        <span class="upload-icon" aria-hidden="true">${file ? "✓" : "+"}</span>
+        ${selected}
+        <span class="browse-link">${file ? "Replace file" : "Browse files"}</span>
+    </label>`;
+}
+
+function settingsDialog() {
+    if (!state.settingsOpen) return "";
+    return `<div class="dialog-backdrop" data-action="dismiss-settings">
+        <section class="settings-dialog" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+            <form id="settings-form">
+                <h2 id="settings-title">Advanced settings</h2>
+                <p>Choose the Ktor server that processes both PDFs.</p>
+                <label for="server-url">Comparison server URL</label>
+                <input id="server-url" name="server-url" type="text" inputmode="url" required value="${escapeHtml(state.serverUrl)}" placeholder="/compare or https://example.com/compare">
+                <div class="dialog-actions">
+                    <button class="button secondary" type="button" data-action="close-settings">Cancel</button>
+                    <button class="button primary" type="submit">Save settings</button>
+                </div>
+            </form>
+        </section>
+    </div>`;
+}
+
+function renderSetup() {
+    const backButton = state.result
+        ? `<button class="button secondary" data-action="back-to-results">Back to results</button>`
+        : "";
+    root.innerHTML = `<header class="topbar">
+        <a class="brand" href="./" aria-label="PDF Compare home"><span class="brand-mark">PDF</span><span><strong>Compare</strong><small>Document review</small></span></a>
+        <div class="topbar-actions">${backButton}<button class="button quiet" data-action="open-settings">⚙ <span>Advanced settings</span></button></div>
+    </header>
+    <main class="setup-main">
+        <section class="setup-card" aria-labelledby="setup-title">
+            <div class="eyebrow">PDF REVIEW WORKSPACE</div>
+            <h1 id="setup-title">Choose documents</h1>
+            <p class="lead">Add the original and revised PDFs to compare text and page appearance.</p>
+            <div class="upload-grid">${fileCard("Before PDF", "before", state.before)}${fileCard("After PDF", "after", state.after)}</div>
+            <div class="setup-actions">
+                <button class="button primary compare-button" data-action="compare" ${!state.before || !state.after || state.isComparing ? "disabled" : ""}>
+                    ${state.isComparing ? "Comparing PDFs…" : "Compare PDFs"}
+                </button>
+            </div>
+            ${state.isComparing ? `<div class="progress-block" role="status"><span>Comparing PDFs…</span><div class="progress-track"><span></span></div></div>` : ""}
+            ${state.error ? `<div class="alert error" role="alert">${escapeHtml(state.error)}</div>` : ""}
+            <p class="privacy-note">Your PDFs are sent to the configured comparison server for processing.</p>
+        </section>
+    </main>${settingsDialog()}`;
+}
+
+function pageStatus(page) {
+    const statuses = [];
+    if (page.textChanged) statuses.push("Text");
+    if (page.visualChanged) statuses.push("Visual");
+    return statuses.length ? statuses.join(" · ") : "No changes";
+}
+
+function pageListItem(page, index) {
+    const active = index === state.selectedPageIndex;
+    return `<button class="page-item ${active ? "active" : ""}" data-action="select-page" data-index="${index}" aria-current="${active ? "page" : "false"}">
+        <span class="page-number">Page ${escapeHtml(page.pageNumber)}</span>
+        <span class="page-status ${page.textChanged || page.visualChanged ? "changed" : "unchanged"}">${escapeHtml(pageStatus(page))}</span>
+        ${page.visualChanged ? `<span class="page-percent">${Number(page.differencePercent ?? 0).toFixed(2)}% pixels differ</span>` : ""}
+    </button>`;
+}
+
+function renderImagePanel(label, base64, side, page, dimensions = page) {
+    const image = renderPageSurface({
+        base64,
+        label,
+        alt: `${label} page preview`,
+        side,
+        page,
+        width: dimensions?.[`${side}Width`],
+        height: dimensions?.[`${side}Height`],
+    });
+    return `<section class="image-panel"><header>${label}</header><div class="page-frame ${state.fit === "width" ? "fit-width" : "fit-page"}" data-pan-frame>${image}</div></section>`;
+}
+
+function textReview(page) {
+    return `<div class="text-review">
+        <section class="text-pane"><h3>Before</h3><pre>${escapeHtml(page.beforeText ?? "Page not present")}</pre></section>
+        <section class="text-pane"><h3>After</h3><pre>${escapeHtml(page.afterText ?? "Page not present")}</pre></section>
+    </div>`;
+}
+
+function pageImages(page) {
+    const highResolution = state.highResolutionPages.get(page.pageNumber);
+    const before = highResolution?.beforePngBase64 || page.beforePngBase64;
+    const after = highResolution?.afterPngBase64 || page.afterPngBase64;
+    if (state.mode === "text-diff") return textReview(page);
+
+    if (state.mode === "pdf-js") {
+        const preview = state.pdfJsPages.get(page.pageNumber);
+        if (state.pdfJsLoading === page.pageNumber) return `<div class="viewer-message" role="status">Rendering PDF pages in your browser…</div>`;
+        if (state.pdfJsError) return `<div class="viewer-message error" role="alert">${escapeHtml(state.pdfJsError)}</div>`;
+        if (!preview) return `<div class="viewer-message">Select PDF.js to render the original files in your browser.</div>`;
+        return `<div class="image-review">${renderImagePanel("Before", preview.before, "before", page)}${renderImagePanel("After", preview.after, "after", page)}</div>`;
+    }
+
+    if (state.mode === "overlay") {
+        const layers = `${before ? renderPageSurface({
+            base64: before,
+            label: "Before",
+            alt: "Before page",
+            side: "before",
+            page,
+            width: highResolution?.beforeWidth ?? page.beforeWidth,
+            height: highResolution?.beforeHeight ?? page.beforeHeight,
+            className: "overlay-page overlay-page--before",
+        }) : ""}${after ? renderPageSurface({
+            base64: after,
+            label: "After",
+            alt: "After page",
+            side: "after",
+            page,
+            width: highResolution?.afterWidth ?? page.afterWidth,
+            height: highResolution?.afterHeight ?? page.afterHeight,
+            className: "overlay-page overlay-page--after",
+            opacity: state.overlayOpacity,
+        }) : ""}`;
+        return `<div class="image-review overlay-review"><section class="image-panel overlay-panel"><header>Before / After</header><div class="page-frame ${state.fit === "width" ? "fit-width" : "fit-page"}" data-pan-frame>${layers || `<div class="missing-page">Page not present</div>`}</div></section></div>`;
+    }
+    const dimensions = highResolution ?? page;
+    return `<div class="image-review">${renderImagePanel("Before", before, "before", page, dimensions)}${renderImagePanel("After", after, "after", page, dimensions)}</div>`;
+}
+
+function zoomTransform() {
+    return `translate(${state.panX}px, ${state.panY}px) scale(${state.zoom})`;
+}
+
+function applyViewerTransform() {
+    root.querySelectorAll(".page-surface").forEach((surface) => {
+        const centerTransform = surface.classList.contains("overlay-page")
+            ? state.fit === "width" ? "translateY(-50%)" : "translateX(-50%)"
+            : "";
+        surface.style.transform = `${centerTransform} ${zoomTransform()}`.trim();
+    });
+}
+
+function renderResults() {
+    const result = state.result;
+    if (!result) return renderSetup();
+    const pages = Array.isArray(result.pages) ? result.pages : [];
+    const textChanges = pages.filter((page) => page.textChanged).length;
+    const visualChanges = pages.filter((page) => page.visualChanged).length;
+    const page = currentPage();
+    const highResolution = page && state.highResolutionPages.get(page.pageNumber);
+    const pageContent = page ? pageImages(page) : `<div class="viewer-message">No page results were returned.</div>`;
+    const modeOptions = [
+        ["side-by-side", "Side by side"],
+        ["overlay", "Overlay"],
+        ["text-diff", "Text diff"],
+        ["pdf-js", "PDF.js"],
+    ].map(([value, label]) => `<option value="${value}" ${state.mode === value ? "selected" : ""}>${label}</option>`).join("");
+    const canNavigate = pages.length > 0;
+    root.innerHTML = `<header class="topbar result-topbar">
+        <a class="brand" href="./" aria-label="PDF Compare home"><span class="brand-mark">PDF</span><span><strong>Compare</strong><small>Document review</small></span></a>
+        <div class="file-summary"><span><small>BEFORE</small><strong title="${escapeHtml(state.before?.name)}">${escapeHtml(state.before?.name || "Before PDF")}</strong></span><span class="file-separator">→</span><span><small>AFTER</small><strong title="${escapeHtml(state.after?.name)}">${escapeHtml(state.after?.name || "After PDF")}</strong></span></div>
+        <div class="topbar-actions"><button class="button secondary" data-action="change-files">Change files</button><button class="button quiet" data-action="open-settings" aria-label="Advanced settings">⚙</button></div>
+    </header>
+    <main class="results-main ${state.sidebarCollapsed ? "sidebar-collapsed" : ""}">
+        <aside class="sidebar ${state.sidebarCollapsed ? "collapsed" : ""}">
+            <div class="sidebar-heading"><strong>${state.sidebarCollapsed ? "" : "Overview"}</strong><button class="icon-button" data-action="toggle-sidebar" aria-label="${state.sidebarCollapsed ? "Expand" : "Collapse"} overview">${state.sidebarCollapsed ? "›" : "‹"}</button></div>
+            ${state.sidebarCollapsed ? "" : `<div class="summary-block">
+                <span class="section-label">COMPARISON SUMMARY</span>
+                <div class="metric-row"><span>Pages</span><strong>${escapeHtml(result.beforePageCount)} <span class="arrow">→</span> ${escapeHtml(result.afterPageCount)}</strong></div>
+                <div class="metric-row"><span>Text diffs</span><strong class="${textChanges ? "metric-changed" : "metric-ok"}">${textChanges}</strong></div>
+                <div class="metric-row"><span>Visual diffs</span><strong class="${visualChanges ? "metric-changed" : "metric-ok"}">${visualChanges}</strong></div>
+                <p class="summary-status ${textChanges || visualChanges ? "has-differences" : "all-clear"}">${textChanges || visualChanges ? "Differences found" : "No differences found"}</p>
+            </div>
+            <div class="page-list-heading">CHANGE LIST <span>${pages.length}</span></div>
+            <nav class="page-list" aria-label="Pages">${pages.map(pageListItem).join("")}</nav>`}
+        </aside>
+        <section class="review-area">
+            <div class="toolbar">
+                <div class="toolbar-group page-navigation">
+                    <button class="icon-button" data-action="previous-page" aria-label="Previous page" ${!canNavigate || state.selectedPageIndex <= 0 ? "disabled" : ""}>‹</button>
+                    <span>Page <strong>${page ? escapeHtml(page.pageNumber) : "—"}</strong> of ${pages.length}</span>
+                    <button class="icon-button" data-action="next-page" aria-label="Next page" ${!canNavigate || state.selectedPageIndex >= pages.length - 1 ? "disabled" : ""}>›</button>
+                </div>
+                <div class="toolbar-group viewer-controls">
+                    <label class="visually-hidden" for="view-mode">View mode</label><select id="view-mode">${modeOptions}</select>
+                    ${state.mode === "overlay" ? `<label class="opacity-control" title="After layer opacity"><span>After</span><input type="range" min="0" max="1" step="0.01" value="${state.overlayOpacity}" data-opacity></label>` : ""}
+                    ${state.mode !== "text-diff" ? `<button class="icon-button" data-action="zoom-out" aria-label="Zoom out" ${state.zoom <= 0.5 ? "disabled" : ""}>−</button><span class="zoom-value">${Math.round(state.zoom * 100)}%</span><button class="icon-button" data-action="zoom-in" aria-label="Zoom in" ${state.zoom >= 3 ? "disabled" : ""}>+</button><button class="fit-button ${state.fit === "width" ? "selected" : ""}" data-action="fit-width">Fit width</button><button class="fit-button ${state.fit === "page" ? "selected" : ""}" data-action="fit-page">Fit page</button>` : ""}
+                </div>
+            </div>
+            <div class="viewer-content" data-viewer-content>
+                ${pageContent}
+                ${page && state.mode !== "pdf-js" && state.mode !== "text-diff" && state.highResolutionLoading === page.pageNumber ? `<div class="viewer-badge">Loading sharper preview…</div>` : ""}
+                ${page && highResolution && state.mode !== "pdf-js" ? `<div class="viewer-badge">Sharper preview · ${Math.round(highResolution.dpi)} DPI</div>` : ""}
+                ${page && state.highResolutionError === page.pageNumber && state.mode !== "pdf-js" ? `<div class="viewer-badge muted">Sharper preview unavailable; showing standard resolution.</div>` : ""}
+                ${page?.visualChanged && page.differencePngBase64 ? `<button class="diff-button" data-action="open-diff">Open visual diff image ↗</button>` : ""}
+            </div>
+        </section>
+    </main>${settingsDialog()}`;
+    applyViewerTransform();
+    if (page && state.mode === "pdf-js") void loadPdfJsPage(page);
+    else if (page && state.mode !== "text-diff") void loadHighResolutionPage(page);
+}
+
+function render() {
+    if (state.result && !state.editingFiles) renderResults();
+    else renderSetup();
+}
+
+function chooseFile(side, file) {
+    if (!file) return;
+    if (!file.name.toLowerCase().endsWith(".pdf") && file.type !== "application/pdf") {
+        state.error = "Choose a PDF file.";
+        render();
+        return;
+    }
+    invalidatePageRenders();
+    state[side] = file;
+    state.error = "";
+    state.result = null;
+    state.editingFiles = false;
+    state.highResolutionPages.clear();
+    state.pdfJsPages.clear();
+    render();
+}
+
+async function compare() {
+    if (!state.before || !state.after || state.isComparing) return;
+    const serverUrl = state.serverUrl.trim();
+    if (!serverUrl) {
+        state.error = "Enter the comparison server URL in Advanced settings.";
+        render();
+        return;
+    }
+    invalidatePageRenders();
+    state.isComparing = true;
+    state.error = "";
+    state.result = null;
+    state.editingFiles = false;
+    state.highResolutionPages.clear();
+    state.pdfJsPages.clear();
+    render();
+    try {
+        state.result = await comparePdfs(state.before, state.after, serverUrl);
+        state.selectedPageIndex = 0;
+        state.mode = "side-by-side";
+        state.zoom = 1;
+        state.panX = 0;
+        state.panY = 0;
+    } catch (error) {
+        state.error = error instanceof Error ? error.message : "Unable to compare the PDFs.";
+    } finally {
+        state.isComparing = false;
+        render();
+    }
+}
+
+async function loadHighResolutionPage(page) {
+    const pageNumber = page.pageNumber;
+    if (state.highResolutionPages.has(pageNumber) || state.highResolutionLoading === pageNumber) return;
+    if (state.highResolutionError === pageNumber) return;
+    const requestId = ++highResolutionRequest;
+    state.highResolutionLoading = pageNumber;
+    state.highResolutionError = "";
+    render();
+    try {
+        const rendered = await renderPage(state.before, state.after, pageNumber, state.serverUrl.trim());
+        if (requestId !== highResolutionRequest) return;
+        state.highResolutionPages.set(pageNumber, rendered);
+        while (state.highResolutionPages.size > 2) {
+            state.highResolutionPages.delete(state.highResolutionPages.keys().next().value);
+        }
+    } catch {
+        if (requestId === highResolutionRequest) state.highResolutionError = pageNumber;
+    } finally {
+        if (requestId === highResolutionRequest) {
+            state.highResolutionLoading = null;
+            render();
+        }
+    }
+}
+
+async function loadPdfJs() {
+    if (!pdfJsPromise) {
+        pdfJsPromise = import(`${PDFJS_BASE_URL}/pdf.mjs`).then((pdfjs) => {
+            pdfjs.GlobalWorkerOptions.workerSrc = `${PDFJS_BASE_URL}/pdf.worker.mjs`;
+            return pdfjs;
+        }).catch((error) => {
+            pdfJsPromise = null;
+            throw error;
+        });
+    }
+    return pdfJsPromise;
+}
+
+async function renderLocalPdfPage(pdfjs, file, pageNumber, targetWidth) {
+    const loadingTask = pdfjs.getDocument({ data: new Uint8Array(await file.arrayBuffer()) });
+    let canvas;
+    try {
+        const pdfDocument = await loadingTask.promise;
+        if (pageNumber > pdfDocument.numPages) return null;
+        const pdfPage = await pdfDocument.getPage(pageNumber);
+        const baseViewport = pdfPage.getViewport({ scale: 1 });
+        const maximumScale = Math.sqrt(12000000 / (baseViewport.width * baseViewport.height));
+        const scale = Math.min(Math.max(0.1, targetWidth / baseViewport.width), maximumScale);
+        const viewport = pdfPage.getViewport({ scale });
+        canvas = window.document.createElement("canvas");
+        canvas.width = Math.ceil(viewport.width);
+        canvas.height = Math.ceil(viewport.height);
+        const context = canvas.getContext("2d", { alpha: false });
+        if (!context) throw new Error("Could not create a canvas for the PDF.js page.");
+        await pdfPage.render({ canvasContext: context, viewport }).promise;
+        return canvas.toDataURL("image/png").split(",")[1];
+    } finally {
+        if (canvas) {
+            canvas.width = 0;
+            canvas.height = 0;
+        }
+        await loadingTask.destroy();
+    }
+}
+
+async function loadPdfJsPage(page) {
+    const pageNumber = page.pageNumber;
+    if (state.pdfJsPages.has(pageNumber) || state.pdfJsLoading === pageNumber) return;
+    if (state.pdfJsError) return;
+    const requestId = ++pdfJsRequest;
+    state.pdfJsLoading = pageNumber;
+    state.pdfJsError = "";
+    render();
+    try {
+        const pdfjs = await loadPdfJs();
+        const frame = root.querySelector(".page-frame");
+        const targetWidth = Math.max(1, (frame?.clientWidth || 600) * 3);
+        const [before, after] = await Promise.all([
+            page.beforePngBase64 ? renderLocalPdfPage(pdfjs, state.before, pageNumber, targetWidth) : null,
+            page.afterPngBase64 ? renderLocalPdfPage(pdfjs, state.after, pageNumber, targetWidth) : null,
+        ]);
+        if (requestId !== pdfJsRequest) return;
+        state.pdfJsPages.set(pageNumber, { before, after });
+        while (state.pdfJsPages.size > 2) state.pdfJsPages.delete(state.pdfJsPages.keys().next().value);
+    } catch (error) {
+        if (requestId === pdfJsRequest) {
+            state.pdfJsError = error instanceof Error
+                ? error.message
+                : "Unable to render this page with PDF.js.";
+        }
+    } finally {
+        if (requestId === pdfJsRequest) {
+            state.pdfJsLoading = null;
+            render();
+        }
+    }
+}
+
+function selectPage(index) {
+    const pageCount = state.result?.pages.length ?? 0;
+    if (index < 0 || index >= pageCount || index === state.selectedPageIndex) return;
+    state.selectedPageIndex = index;
+    state.panX = 0;
+    state.panY = 0;
+    state.highResolutionError = "";
+    state.pdfJsError = "";
+    render();
+}
+
+function openDifferenceImage() {
+    const image = currentPage()?.differencePngBase64;
+    if (!image) return;
+    const bytes = Uint8Array.from(atob(image), (character) => character.charCodeAt(0));
+    const url = URL.createObjectURL(new Blob([bytes], { type: "image/png" }));
+    window.open(url, "_blank", "noopener,noreferrer");
+    window.setTimeout(() => URL.revokeObjectURL(url), 120000);
+}
+
+root.addEventListener("change", (event) => {
+    if (event.target.matches("[data-file]")) chooseFile(event.target.dataset.file, event.target.files?.[0]);
+    if (event.target.matches("#view-mode")) {
+        state.mode = event.target.value;
+        state.panX = 0;
+        state.panY = 0;
+        state.pdfJsError = "";
+        state.highResolutionError = "";
+        render();
+    }
+});
+
+root.addEventListener("input", (event) => {
+    if (event.target.matches("[data-opacity]")) {
+        state.overlayOpacity = Number(event.target.value);
+        const overlay = root.querySelector(".overlay-image");
+        if (overlay) overlay.style.opacity = String(state.overlayOpacity);
+    }
+});
+
+root.addEventListener("submit", (event) => {
+    if (event.target.id !== "settings-form") return;
+    event.preventDefault();
+    const input = root.querySelector("#server-url");
+    state.serverUrl = input.value.trim();
+    try {
+        localStorage.setItem(STORAGE_KEY, state.serverUrl);
+    } catch {
+        // Settings remain available for this page session when storage is disabled.
+    }
+    state.settingsOpen = false;
+    render();
+});
+
+root.addEventListener("click", (event) => {
+    const button = event.target.closest("[data-action]");
+    if (!button) return;
+    switch (button.dataset.action) {
+        case "compare": void compare(); break;
+        case "open-settings": state.settingsOpen = true; render(); break;
+        case "close-settings": state.settingsOpen = false; render(); break;
+        case "dismiss-settings":
+            if (event.target === button) { state.settingsOpen = false; render(); }
+            break;
+        case "back-to-results": state.editingFiles = false; state.error = ""; render(); break;
+        case "change-files": state.editingFiles = true; render(); break;
+        case "select-page": selectPage(Number(button.dataset.index)); break;
+        case "previous-page": selectPage(state.selectedPageIndex - 1); break;
+        case "next-page": selectPage(state.selectedPageIndex + 1); break;
+        case "toggle-sidebar": state.sidebarCollapsed = !state.sidebarCollapsed; render(); break;
+        case "zoom-out": state.zoom = Math.max(0.5, Math.round((state.zoom - 0.1) * 10) / 10); render(); break;
+        case "zoom-in": state.zoom = Math.min(3, Math.round((state.zoom + 0.1) * 10) / 10); render(); break;
+        case "fit-width": state.fit = "width"; state.zoom = 1; state.panX = 0; state.panY = 0; render(); break;
+        case "fit-page": state.fit = "page"; state.zoom = 1; state.panX = 0; state.panY = 0; render(); break;
+        case "open-diff": openDifferenceImage(); break;
+    }
+});
+
+root.addEventListener("dragover", (event) => {
+    const zone = event.target.closest("[data-drop]");
+    if (!zone) return;
+    event.preventDefault();
+    zone.classList.add("dragging");
+});
+
+root.addEventListener("dragleave", (event) => {
+    const zone = event.target.closest("[data-drop]");
+    if (zone && !zone.contains(event.relatedTarget)) zone.classList.remove("dragging");
+});
+
+root.addEventListener("drop", (event) => {
+    const zone = event.target.closest("[data-drop]");
+    if (!zone) return;
+    event.preventDefault();
+    const file = [...(event.dataTransfer?.files ?? [])].find((item) =>
+        item.type === "application/pdf" || item.name.toLowerCase().endsWith(".pdf"));
+    if (file) chooseFile(zone.dataset.drop, file);
+    else {
+        state.error = "Drop a PDF file to add it.";
+        render();
+    }
+});
+
+root.addEventListener("pointerdown", (event) => {
+    const frame = event.target.closest("[data-pan-frame]");
+    if (!frame || state.zoom <= 1 || !event.target.closest(".page-image")) return;
+    dragState = { pointerId: event.pointerId, x: event.clientX, y: event.clientY };
+    frame.setPointerCapture(event.pointerId);
+    frame.classList.add("panning");
+});
+
+root.addEventListener("pointermove", (event) => {
+    if (!dragState || dragState.pointerId !== event.pointerId) return;
+    state.panX += event.clientX - dragState.x;
+    state.panY += event.clientY - dragState.y;
+    dragState.x = event.clientX;
+    dragState.y = event.clientY;
+    applyViewerTransform();
+});
+
+root.addEventListener("pointerup", (event) => {
+    if (!dragState || dragState.pointerId !== event.pointerId) return;
+    dragState = null;
+    root.querySelectorAll(".page-frame.panning").forEach((frame) => frame.classList.remove("panning"));
+});
+
+render();
