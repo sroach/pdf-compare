@@ -1,0 +1,17 @@
+product: jvm/app
+
+dependencies:
+  - //core
+  - $ktor.server.core
+  - $ktor.server.cors
+  - $ktor.server.netty
+  - $libs.logback.classic
+  - $libs.pdfbox
+
+settings:
+  ktor: enabled
+  jvm:
+    mainClass: gy.roach.pdfcompare.server.ApplicationKt
+
+test-dependencies:
+  - $ktor.server.testHost

@@ -1,0 +1,103 @@
+package gy.roach.pdfcompare.server
+
+import io.ktor.http.ContentType
+import io.ktor.http.HttpStatusCode
+import io.ktor.http.content.PartData
+import io.ktor.http.content.forEachPart
+import io.ktor.server.application.ApplicationCall
+import io.ktor.server.request.contentType
+import io.ktor.server.request.receiveMultipart
+import io.ktor.server.response.respondText
+import io.ktor.server.routing.Route
+import io.ktor.server.routing.post
+import io.ktor.utils.io.ByteReadChannel
+import io.ktor.utils.io.readAvailable
+import java.io.ByteArrayOutputStream
+import java.io.IOException
+
+private const val MAX_PDF_SIZE_BYTES = 10 * 1024 * 1024
+private val requiredUploadNames = setOf("before", "after")
+
+internal fun Route.pdfComparisonRoute(comparisonService: PdfComparisonService) {
+    post("/compare") {
+        if (!call.request.contentType().match(ContentType.MultiPart.FormData)) {
+            call.respondError(HttpStatusCode.BadRequest, "Expected a multipart/form-data request")
+            return@post
+        }
+
+        val uploads = try {
+            call.readPdfUploads()
+        } catch (exception: UploadRequestException) {
+            call.respondError(exception.status, exception.message ?: "Invalid PDF upload")
+            return@post
+        } catch (exception: IOException) {
+            call.respondError(HttpStatusCode.BadRequest, "Unable to read multipart upload")
+            return@post
+        }
+
+        val result = try {
+            comparisonService.compare(uploads.before, uploads.after)
+        } catch (exception: PdfComparisonException) {
+            call.respondError(HttpStatusCode.BadRequest, exception.message ?: "Unable to compare PDFs")
+            return@post
+        }
+
+        call.respondText(result.toJson(), ContentType.Application.Json)
+    }
+}
+
+private suspend fun ApplicationCall.readPdfUploads(): PdfUploads {
+    val uploads = mutableMapOf<String, ByteArray>()
+    receiveMultipart().forEachPart { part ->
+        try {
+            if (part !is PartData.FileItem) {
+                throw UploadRequestException(HttpStatusCode.BadRequest, "Only PDF file parts are accepted")
+            }
+            val name = part.name ?: throw UploadRequestException(
+                HttpStatusCode.BadRequest,
+                "PDF file parts must be named before or after",
+            )
+            if (name !in requiredUploadNames) {
+                throw UploadRequestException(HttpStatusCode.BadRequest, "Unexpected PDF file field: $name")
+            }
+            if (name in uploads) {
+                throw UploadRequestException(HttpStatusCode.BadRequest, "Duplicate PDF file field: $name")
+            }
+            uploads[name] = part.provider().readLimitedBytes()
+        } finally {
+            part.release()
+        }
+    }
+
+    if (uploads.keys != requiredUploadNames) {
+        throw UploadRequestException(HttpStatusCode.BadRequest, "Upload both before and after PDF files")
+    }
+    return PdfUploads(before = uploads.getValue("before"), after = uploads.getValue("after"))
+}
+
+private suspend fun ByteReadChannel.readLimitedBytes(): ByteArray {
+    val output = ByteArrayOutputStream()
+    val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+    while (true) {
+        val bytesRead = readAvailable(buffer, 0, buffer.size)
+        if (bytesRead == -1) break
+        if (bytesRead == 0) continue
+        if (output.size().toLong() + bytesRead > MAX_PDF_SIZE_BYTES) {
+            throw UploadRequestException(HttpStatusCode(413, "Payload Too Large"), "Each PDF must be 10 MiB or smaller")
+        }
+        output.write(buffer, 0, bytesRead)
+    }
+    return output.toByteArray()
+}
+
+private suspend fun ApplicationCall.respondError(status: HttpStatusCode, message: String) {
+    respondText(
+        text = "{\"error\":${message.toJsonString()}}",
+        contentType = ContentType.Application.Json,
+        status = status,
+    )
+}
+
+private data class PdfUploads(val before: ByteArray, val after: ByteArray)
+
+private class UploadRequestException(val status: HttpStatusCode, message: String) : Exception(message)
