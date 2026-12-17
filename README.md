@@ -40,10 +40,10 @@ Run both images with Docker Compose, replacing the image repository and version 
 GHCR_IMAGE=ghcr.io/OWNER/REPOSITORY IMAGE_VERSION=1.2.3 docker compose -f deploy/compose.yaml up -d
 ```
 
-The web container binds to `127.0.0.1:8080` by default; point your host Nginx TLS virtual host at that address. The API
-container is only reachable on the Compose network. Set `WEB_PORT` to change the local web port, or
-`WEB_BIND_ADDRESS=0.0.0.0` if you intentionally want to expose it directly. Make the GHCR packages public in GitHub
-package settings if unauthenticated server pulls are required.
+The web container binds to `127.0.0.1:8080` by default; point your host Nginx TLS virtual host at that address and set
+`client_max_body_size 22m` there as well. The API container is only reachable on the Compose network. Set `WEB_PORT` to
+change the local web port, or `WEB_BIND_ADDRESS=0.0.0.0` if you intentionally want to expose it directly. Make the GHCR
+packages public in GitHub package settings if unauthenticated server pulls are required.
 
 ## Using the comparison workspace
 

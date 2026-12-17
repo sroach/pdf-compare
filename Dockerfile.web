@@ -1,6 +1,11 @@
 FROM eclipse-temurin:21-jdk AS build
 
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends curl \
+    && rm -rf /var/lib/apt/lists/*
+
 WORKDIR /workspace
+ENV KOTLIN_CLI_JAVA_HOME=$JAVA_HOME
 COPY . .
 RUN ./kotlin build -m webApp -p wasmJs -v release
 
