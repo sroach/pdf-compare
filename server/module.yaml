@@ -12,6 +12,7 @@ settings:
   ktor: enabled
   jvm:
     mainClass: gy.roach.pdfcompare.server.ApplicationKt
+    release: 21
 
 test-dependencies:
   - $ktor.server.testHost

@@ -1,3 +1,7 @@
 product:
   type: kmp/lib
   platforms: [wasmJs, jvm]
+
+settings:
+  jvm:
+    release: 21
