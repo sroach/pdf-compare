@@ -59,7 +59,9 @@ Replace `1.2.3` with the release version. See the included `README.md` for netwo
 
 ## Standalone release
 
-Each `vX.Y.Z` tag also attaches `pdf-compare-vX.Y.Z-standalone.tar.gz` to the GitHub Release. This bundle contains the executable server JAR and compiled web app, plus a systemd unit and Nginx configuration for installing directly on a Linux host. It requires Java 21 and Nginx, but does not require Docker or GHCR. Download and extract the archive, then follow its included `README.md` to install and start the service.
+Each `vX.Y.Z` tag attaches `pdf-compare-server-vX.Y.Z.jar` to the GitHub Release. This executable JAR contains only the Ktor server/API, not the browser frontend. It requires Java 21 and can be started with `java -jar pdf-compare-server-vX.Y.Z.jar`.
+
+For a complete Docker-free deployment, use `pdf-compare-vX.Y.Z-standalone.tar.gz` instead. It contains the server JAR, compiled web frontend, a systemd unit, and an Nginx configuration. Nginx is needed to serve the frontend and proxy `/compare` and `/render-page` to the server; adjust the included configuration for your domain/TLS and allow `22m` request bodies. Follow the archive's included `README.md` to install and start everything.
 
 ## Using the comparison workspace
 

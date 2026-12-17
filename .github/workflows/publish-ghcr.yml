@@ -104,6 +104,7 @@ jobs:
         run: |
           ./kotlin package -m server -p jvm -v release -f executable-jar
           ./kotlin build -m webApp -p wasmJs -v release
+          cp build/tasks/_server_executableJarJvm/server-jvm-executable.jar "pdf-compare-server-${GITHUB_REF_NAME}.jar"
       - name: Assemble standalone deployment package
         run: |
           mkdir -p standalone-package/web
@@ -127,5 +128,6 @@ jobs:
         with:
           generate_release_notes: true
           files: |
+            pdf-compare-server-${{ github.ref_name }}.jar
             pdf-compare-${{ github.ref_name }}-deployment.tar.gz
             pdf-compare-${{ github.ref_name }}-standalone.tar.gz
