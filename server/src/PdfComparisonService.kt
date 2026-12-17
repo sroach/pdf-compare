@@ -457,27 +457,64 @@ private class PositionedTextStripper : PDFTextStripper() {
     val words = mutableListOf<PositionedWord>()
 
     override fun writeString(text: String, textPositions: MutableList<TextPosition>) {
-        val positioned = textPositions.mapNotNull { position ->
+        var wordText = StringBuilder()
+        var wordBounds: PdfTextBounds? = null
+        var previousPosition: TextPosition? = null
+
+        fun flushWord() {
+            if (wordText.isNotEmpty()) {
+                words.add(PositionedWord(wordText.toString(), wordBounds))
+                wordText = StringBuilder()
+                wordBounds = null
+            }
+        }
+
+        textPositions.forEach { position ->
+            val positionText = position.unicode.orEmpty()
+            if (positionText.isBlank()) {
+                flushWord()
+                previousPosition = position
+                return@forEach
+            }
+
+            val gap = previousPosition?.let { position.x - (it.x + it.width) }
+            val wordSpacing = previousPosition?.let {
+                maxOf(abs(it.widthOfSpace), abs(position.widthOfSpace)) * 0.5f
+            } ?: 0f
+            if (wordText.isNotEmpty() && gap != null && gap > maxOf(wordSpacing, 1f)) {
+                flushWord()
+            }
+
             val x = position.x.toDouble()
             val y = position.y.toDouble()
             val horizontalEnd = x + position.width.toDouble()
             val verticalEnd = y + position.height.toDouble()
-            if (x.isFinite() && y.isFinite() && horizontalEnd.isFinite() && verticalEnd.isFinite()) {
+            val bounds = if (x.isFinite() && y.isFinite() && horizontalEnd.isFinite() && verticalEnd.isFinite()) {
                 val left = minOf(x, horizontalEnd)
                 val top = minOf(y, verticalEnd)
                 PdfTextBounds(left, top, maxOf(x, horizontalEnd) - left, maxOf(y, verticalEnd) - top)
             } else {
                 null
             }
+
+            wordText.append(positionText)
+            val currentBounds = wordBounds
+            wordBounds = when {
+                currentBounds == null -> bounds
+                bounds == null -> currentBounds
+                else -> {
+                    val left = minOf(currentBounds.x, bounds.x)
+                    val top = minOf(currentBounds.y, bounds.y)
+                    val right = maxOf(currentBounds.x + currentBounds.width, bounds.x + bounds.width)
+                    val bottom = maxOf(currentBounds.y + currentBounds.height, bounds.y + bounds.height)
+                    PdfTextBounds(left, top, right - left, bottom - top)
+                }
+            }
+            previousPosition = position
         }
-        val bounds = positioned.takeIf { it.isNotEmpty() }?.let { positions ->
-            val left = positions.minOf { it.x }
-            val top = positions.minOf { it.y }
-            val right = positions.maxOf { it.x + it.width }
-            val bottom = positions.maxOf { it.y + it.height }
-            PdfTextBounds(left, top, right - left, bottom - top)
-        }
-        words.add(PositionedWord(text, bounds))
+
+        flushWord()
+        if (textPositions.isEmpty() && text.isNotBlank()) words.add(PositionedWord(text, null))
         super.writeString(text, textPositions)
     }
 }
