@@ -1,4 +1,5 @@
 import { comparePdfs, DEFAULT_COMPARE_URL, renderPage } from "./api.js";
+import { getChangeItems, getChangePresentation, getPageChangeCount, getPageChangeDensity } from "./change-list.js";
 import { renderPageSurface } from "./highlights.js";
 
 const PDFJS_VERSION = "6.5.438";
@@ -17,6 +18,10 @@ const state = {
     settingsOpen: false,
     mode: "side-by-side",
     selectedPageIndex: 0,
+    selectedChangeKey: null,
+    pendingChangeFocusKey: null,
+    changeFilter: "all",
+    ignoreFormattingWhitespace: false,
     fit: "page",
     zoom: 1,
     overlayOpacity: 0.5,
@@ -110,7 +115,7 @@ function renderSetup() {
         : "";
     root.innerHTML = `<header class="topbar">
         <a class="brand" href="./" aria-label="PDF Compare home"><span class="brand-mark">PDF</span><span><strong>Compare</strong><small>Document review</small></span></a>
-        <div class="topbar-actions">${backButton}<button class="button quiet" data-action="open-settings">⚙ <span>Advanced settings</span></button></div>
+        <div class="topbar-actions">${backButton}<button class="button quiet settings-button" data-action="open-settings" title="Comparison settings" aria-label="Comparison settings">⚙ <span>Advanced settings</span></button></div>
     </header>
     <main class="setup-main">
         <section class="setup-card" aria-labelledby="setup-title">
@@ -130,43 +135,76 @@ function renderSetup() {
     </main>${settingsDialog()}`;
 }
 
-function pageStatus(page) {
-    const statuses = [];
-    if (page.textChanged) statuses.push("Text");
-    if (page.visualChanged) statuses.push("Visual");
-    return statuses.length ? statuses.join(" · ") : "No changes";
-}
-
-function pageListItem(page, index) {
-    const active = index === state.selectedPageIndex;
-    return `<button class="page-item ${active ? "active" : ""}" data-action="select-page" data-index="${index}" aria-current="${active ? "page" : "false"}">
-        <span class="page-number">Page ${escapeHtml(page.pageNumber)}</span>
-        <span class="page-status ${page.textChanged || page.visualChanged ? "changed" : "unchanged"}">${escapeHtml(pageStatus(page))}</span>
-        ${page.visualChanged ? `<span class="page-percent">${Number(page.differencePercent ?? 0).toFixed(2)}% pixels differ</span>` : ""}
+function changeListItem(item) {
+    const active = item.key === state.selectedChangeKey;
+    const presentation = getChangePresentation(item.change);
+    const typeClass = presentation.type.toLowerCase();
+    const significanceClass = presentation.significance === "High significance"
+        ? "high"
+        : presentation.significance === "Low priority" ? "low" : "wording";
+    return `<button class="change-item ${active ? "active" : ""} ${item.category === "visual" ? "change-item--visual" : ""}"
+        data-action="select-change" data-change-key="${escapeHtml(item.key)}" data-page-index="${item.pageIndex}"
+        data-change-index="${item.changeIndex}" aria-current="${active ? "true" : "false"}">
+        <span class="change-item-page">Page ${escapeHtml(item.pageNumber)}</span>
+        <span class="page-change-entry">
+            <span class="page-change-badge page-change-badge--${typeClass}">${presentation.type}</span>
+            <span class="page-significance page-significance--${significanceClass}">${presentation.significance}</span>
+        </span>
+        <span class="page-change">${escapeHtml(item.change)}</span>
     </button>`;
 }
 
-function renderImagePanel(label, base64, side, page, dimensions = page) {
+function renderImagePanel(label, base64, side, page, dimensions = page, focusedChange = null) {
+    const changeHighlight = focusedChange && page.changeHighlights?.[focusedChange.changeIndex];
+    const focused = focusedChange && focusedChange.category !== "visual";
+    const highlights = focused
+        ? changeHighlight?.[side] ?? page[`${side}TextHighlights`]
+        : focusedChange ? [] : page[`${side}TextHighlights`];
+    const panelLabel = filePaneLabel(label, side, page);
     const image = renderPageSurface({
         base64,
-        label,
-        alt: `${label} page preview`,
+        label: panelLabel,
+        alt: `${panelLabel} page preview`,
         side,
         page,
         width: dimensions?.[`${side}Width`],
         height: dimensions?.[`${side}Height`],
+        highlights,
+        pulse: Boolean(focusedChange),
     });
-    return `<section class="image-panel"><header>${label}</header><div class="page-frame ${state.fit === "width" ? "fit-width" : "fit-page"}" data-pan-frame>${image}</div></section>`;
+    const content = base64 ? image : missingPagePlaceholder(page, side);
+    return `<section class="image-panel"><header title="${escapeHtml(panelLabel)}">${escapeHtml(panelLabel)}</header><div class="page-frame ${state.fit === "width" ? "fit-width" : "fit-page"} ${focusedChange ? "change-focus" : ""}" data-pan-frame>${content}</div></section>`;
+}
+
+function filePaneLabel(label, side, page) {
+    const fileName = state[side]?.name || `${label} PDF`;
+    const pageNumber = page[`${side}PageNumber`];
+    return `${label} · ${fileName}${pageNumber ? ` · PDF page ${pageNumber}` : ""}`;
+}
+
+function missingPagePlaceholder(page, side) {
+    const added = page.changes?.some((change) => /^page added\b/i.test(change));
+    const removed = page.changes?.some((change) => /^page removed\b/i.test(change));
+    const title = side === "before" && added ? "Page added"
+        : side === "after" && removed ? "Page removed"
+            : "Page not present";
+    return `<div class="missing-page" role="status"><strong>${title}</strong><span>Not present in ${side === "before" ? "Before" : "After"}</span></div>`;
 }
 
 function textReview(page) {
+    const beforeText = page.beforeText ?? (page.changes?.includes("Page added") ? "Page added" : "Page not present");
+    const afterText = page.afterText ?? (page.changes?.includes("Page removed") ? "Page removed" : "Page not present");
+    const beforeLabel = filePaneLabel("Before", "before", page);
+    const afterLabel = filePaneLabel("After", "after", page);
     return `<div class="text-review">
-        <section class="text-pane"><h3>Before</h3><pre>${escapeHtml(page.beforeText ?? "Page not present")}</pre></section>
-        <section class="text-pane"><h3>After</h3><pre>${escapeHtml(page.afterText ?? "Page not present")}</pre></section>
+        <section class="text-pane"><h3 title="${escapeHtml(beforeLabel)}">${escapeHtml(beforeLabel)}</h3><pre>${escapeHtml(beforeText)}</pre></section>
+        <section class="text-pane"><h3 title="${escapeHtml(afterLabel)}">${escapeHtml(afterLabel)}</h3><pre>${escapeHtml(afterText)}</pre></section>
     </div>`;
 }
 
 function pageImages(page) {
+    const items = state.result ? getChangeItems(state.result.pages, state.changeFilter, state.ignoreFormattingWhitespace) : [];
+    const focusedChange = items.find((item) => item.key === state.selectedChangeKey && item.pageIndex === state.selectedPageIndex) ?? null;
     const highResolution = state.highResolutionPages.get(page.pageNumber);
     const before = highResolution?.beforePngBase64 || page.beforePngBase64;
     const after = highResolution?.afterPngBase64 || page.afterPngBase64;
@@ -177,10 +215,13 @@ function pageImages(page) {
         if (state.pdfJsLoading === page.pageNumber) return `<div class="viewer-message" role="status">Rendering PDF pages in your browser…</div>`;
         if (state.pdfJsError) return `<div class="viewer-message error" role="alert">${escapeHtml(state.pdfJsError)}</div>`;
         if (!preview) return `<div class="viewer-message">Select PDF.js to render the original files in your browser.</div>`;
-        return `<div class="image-review">${renderImagePanel("Before", preview.before, "before", page)}${renderImagePanel("After", preview.after, "after", page)}</div>`;
+        return `<div class="image-review">${renderImagePanel("Before", preview.before, "before", page, page, focusedChange)}${renderImagePanel("After", preview.after, "after", page, page, focusedChange)}</div>`;
     }
 
     if (state.mode === "overlay") {
+        const beforeLabel = filePaneLabel("Before", "before", page);
+        const afterLabel = filePaneLabel("After", "after", page);
+        const pairLabel = `${beforeLabel} / ${afterLabel}`;
         const layers = `${before ? renderPageSurface({
             base64: before,
             label: "Before",
@@ -189,6 +230,8 @@ function pageImages(page) {
             page,
             width: highResolution?.beforeWidth ?? page.beforeWidth,
             height: highResolution?.beforeHeight ?? page.beforeHeight,
+            highlights: focusedChange ? focusedChange.category === "visual" ? [] : (page.changeHighlights?.[focusedChange.changeIndex]?.before ?? page.beforeTextHighlights) : page.beforeTextHighlights,
+            pulse: Boolean(focusedChange),
             className: "overlay-page overlay-page--before",
         }) : ""}${after ? renderPageSurface({
             base64: after,
@@ -198,13 +241,16 @@ function pageImages(page) {
             page,
             width: highResolution?.afterWidth ?? page.afterWidth,
             height: highResolution?.afterHeight ?? page.afterHeight,
+            highlights: focusedChange ? focusedChange.category === "visual" ? [] : (page.changeHighlights?.[focusedChange.changeIndex]?.after ?? page.afterTextHighlights) : page.afterTextHighlights,
+            pulse: Boolean(focusedChange),
             className: "overlay-page overlay-page--after",
             opacity: state.overlayOpacity,
         }) : ""}`;
-        return `<div class="image-review overlay-review"><section class="image-panel overlay-panel"><header>Before / After</header><div class="page-frame ${state.fit === "width" ? "fit-width" : "fit-page"}" data-pan-frame>${layers || `<div class="missing-page">Page not present</div>`}</div></section></div>`;
+        const missing = !before ? missingPagePlaceholder(page, "before") : !after ? missingPagePlaceholder(page, "after") : "";
+        return `<div class="image-review overlay-review"><section class="image-panel overlay-panel"><header title="${escapeHtml(pairLabel)}">${escapeHtml(pairLabel)}</header><div class="page-frame ${state.fit === "width" ? "fit-width" : "fit-page"} ${focusedChange ? "change-focus" : ""}" data-pan-frame>${layers || `<div class="missing-page">Page not present</div>`}${missing ? missing.replace('class="missing-page"', 'class="missing-page missing-page--overlay"') : ""}</div></section></div>`;
     }
     const dimensions = highResolution ?? page;
-    return `<div class="image-review">${renderImagePanel("Before", before, "before", page, dimensions)}${renderImagePanel("After", after, "after", page, dimensions)}</div>`;
+    return `<div class="image-review">${renderImagePanel("Before", before, "before", page, dimensions, focusedChange)}${renderImagePanel("After", after, "after", page, dimensions, focusedChange)}</div>`;
 }
 
 function zoomTransform() {
@@ -226,6 +272,9 @@ function renderResults() {
     const pages = Array.isArray(result.pages) ? result.pages : [];
     const textChanges = pages.filter((page) => page.textChanged).length;
     const visualChanges = pages.filter((page) => page.visualChanged).length;
+    const changeCount = getPageChangeCount(pages);
+    const changeItems = getChangeItems(pages, state.changeFilter, state.ignoreFormattingWhitespace);
+    const selectedChangePosition = changeItems.findIndex((item) => item.key === state.selectedChangeKey);
     const page = currentPage();
     const highResolution = page && state.highResolutionPages.get(page.pageNumber);
     const pageContent = page ? pageImages(page) : `<div class="viewer-message">No page results were returned.</div>`;
@@ -238,8 +287,8 @@ function renderResults() {
     const canNavigate = pages.length > 0;
     root.innerHTML = `<header class="topbar result-topbar">
         <a class="brand" href="./" aria-label="PDF Compare home"><span class="brand-mark">PDF</span><span><strong>Compare</strong><small>Document review</small></span></a>
-        <div class="file-summary"><span><small>BEFORE</small><strong title="${escapeHtml(state.before?.name)}">${escapeHtml(state.before?.name || "Before PDF")}</strong></span><span class="file-separator">→</span><span><small>AFTER</small><strong title="${escapeHtml(state.after?.name)}">${escapeHtml(state.after?.name || "After PDF")}</strong></span></div>
-        <div class="topbar-actions"><button class="button secondary" data-action="change-files">Change files</button><button class="button quiet" data-action="open-settings" aria-label="Advanced settings">⚙</button></div>
+        <div class="file-summary"><span><small>BEFORE</small><strong title="${escapeHtml(state.before?.name || "Before PDF")}">${escapeHtml(state.before?.name || "Before PDF")}</strong></span><span class="file-separator">→</span><span><small>AFTER</small><strong title="${escapeHtml(state.after?.name || "After PDF")}">${escapeHtml(state.after?.name || "After PDF")}</strong></span></div>
+        <div class="topbar-actions"><button class="button secondary" data-action="change-files">Change files</button><button class="button quiet settings-button" data-action="open-settings" title="Comparison settings" aria-label="Comparison settings">⚙</button></div>
     </header>
     <main class="results-main ${state.sidebarCollapsed ? "sidebar-collapsed" : ""}">
         <aside class="sidebar ${state.sidebarCollapsed ? "collapsed" : ""}">
@@ -247,12 +296,27 @@ function renderResults() {
             ${state.sidebarCollapsed ? "" : `<div class="summary-block">
                 <span class="section-label">COMPARISON SUMMARY</span>
                 <div class="metric-row"><span>Pages</span><strong>${escapeHtml(result.beforePageCount)} <span class="arrow">→</span> ${escapeHtml(result.afterPageCount)}</strong></div>
-                <div class="metric-row"><span>Text diffs</span><strong class="${textChanges ? "metric-changed" : "metric-ok"}">${textChanges}</strong></div>
-                <div class="metric-row"><span>Visual diffs</span><strong class="${visualChanges ? "metric-changed" : "metric-ok"}">${visualChanges}</strong></div>
+                <div class="metric-row"><span>Pages with text changes</span><strong class="${textChanges ? "metric-changed" : "metric-ok"}">${textChanges}</strong></div>
+                <div class="metric-row"><span>Pages with visual changes</span><strong class="${visualChanges ? "metric-changed" : "metric-ok"}">${visualChanges}</strong></div>
                 <p class="summary-status ${textChanges || visualChanges ? "has-differences" : "all-clear"}">${textChanges || visualChanges ? "Differences found" : "No differences found"}</p>
             </div>
-            <div class="page-list-heading">CHANGE LIST <span>${pages.length}</span></div>
-            <nav class="page-list" aria-label="Pages">${pages.map(pageListItem).join("")}</nav>`}
+            <section class="page-thumbnail-section" aria-labelledby="page-thumbnails-heading">
+                <div class="page-thumbnail-heading"><span id="page-thumbnails-heading">PAGES</span><small>Change density</small></div>
+                <nav class="page-thumbnails" aria-label="Page thumbnails">${pages.map(pageThumbnailItem).join("")}</nav>
+            </section>
+            <div class="page-list-heading" title="Counts individual summaries, not pages or changed words.">CHANGE ITEMS <span aria-label="${changeCount} change items">${changeCount}</span></div>
+            <p class="change-count-note">Showing ${changeItems.length} of ${changeCount} changes.</p>
+            <div class="change-filters">
+                <label for="change-filter">Filter</label>
+                <select id="change-filter" data-change-filter>
+                    ${[["all", "All"], ["text", "Text"], ["visual", "Visual"], ["numbers", "Numbers only"]]
+                        .map(([value, label]) => `<option value="${value}" ${state.changeFilter === value ? "selected" : ""}>${label}</option>`).join("")}
+                </select>
+                <label class="ignore-formatting"><input type="checkbox" data-ignore-formatting ${state.ignoreFormattingWhitespace ? "checked" : ""}>Ignore formatting or whitespace</label>
+            </div>
+            <nav class="page-list" aria-label="Changes">${changeItems.length
+                ? changeItems.map(changeListItem).join("")
+                : `<p class="empty-change-list">No changes match this filter.</p>`}</nav>`}
         </aside>
         <section class="review-area">
             <div class="toolbar">
@@ -261,21 +325,49 @@ function renderResults() {
                     <span>Page <strong>${page ? escapeHtml(page.pageNumber) : "—"}</strong> of ${pages.length}</span>
                     <button class="icon-button" data-action="next-page" aria-label="Next page" ${!canNavigate || state.selectedPageIndex >= pages.length - 1 ? "disabled" : ""}>›</button>
                 </div>
+                <div class="toolbar-group change-navigation" aria-label="Change navigation">
+                    <button class="button secondary" data-action="previous-change" title="Previous change (K or P)" ${!changeItems.length || selectedChangePosition <= 0 ? "disabled" : ""}>Previous change</button>
+                    <span>${selectedChangePosition >= 0 ? `Change ${selectedChangePosition + 1} of ${changeItems.length}` : `${changeItems.length} changes`}</span>
+                    <button class="button secondary" data-action="next-change" title="Next change (J or N)" ${!changeItems.length || selectedChangePosition >= changeItems.length - 1 ? "disabled" : ""}>Next change</button>
+                </div>
                 <div class="toolbar-group viewer-controls">
                     <label class="visually-hidden" for="view-mode">View mode</label><select id="view-mode">${modeOptions}</select>
                     ${state.mode === "overlay" ? `<label class="opacity-control" title="After layer opacity"><span>After</span><input type="range" min="0" max="1" step="0.01" value="${state.overlayOpacity}" data-opacity></label>` : ""}
                     ${state.mode !== "text-diff" ? `<button class="icon-button" data-action="zoom-out" aria-label="Zoom out" ${state.zoom <= 0.5 ? "disabled" : ""}>−</button><span class="zoom-value">${Math.round(state.zoom * 100)}%</span><button class="icon-button" data-action="zoom-in" aria-label="Zoom in" ${state.zoom >= 3 ? "disabled" : ""}>+</button><button class="fit-button ${state.fit === "width" ? "selected" : ""}" data-action="fit-width">Fit width</button><button class="fit-button ${state.fit === "page" ? "selected" : ""}" data-action="fit-page">Fit page</button>` : ""}
                 </div>
+                <div class="toolbar-group toolbar-status">
+                    ${page && state.mode !== "pdf-js" && state.mode !== "text-diff" && state.highResolutionLoading === page.pageNumber ? `<span class="viewer-badge" role="status">Loading sharper preview…</span>` : ""}
+                    ${page && highResolution && state.mode !== "pdf-js" && state.mode !== "text-diff" ? `<span class="viewer-badge" title="High-resolution preview" role="status">Sharper preview · ${Math.round(highResolution.dpi)} DPI</span>` : ""}
+                    ${page && state.highResolutionError === page.pageNumber && state.mode !== "pdf-js" && state.mode !== "text-diff" ? `<span class="viewer-badge muted" role="status">Sharper preview unavailable</span>` : ""}
+                    ${page?.visualChanged && page.differencePngBase64 ? `<button class="diff-button" data-action="open-diff" title="Open the visual difference image">Open visual diff image ↗</button>` : ""}
+                </div>
             </div>
             <div class="viewer-content" data-viewer-content>
                 ${pageContent}
-                ${page && state.mode !== "pdf-js" && state.mode !== "text-diff" && state.highResolutionLoading === page.pageNumber ? `<div class="viewer-badge">Loading sharper preview…</div>` : ""}
-                ${page && highResolution && state.mode !== "pdf-js" ? `<div class="viewer-badge">Sharper preview · ${Math.round(highResolution.dpi)} DPI</div>` : ""}
-                ${page && state.highResolutionError === page.pageNumber && state.mode !== "pdf-js" ? `<div class="viewer-badge muted">Sharper preview unavailable; showing standard resolution.</div>` : ""}
-                ${page?.visualChanged && page.differencePngBase64 ? `<button class="diff-button" data-action="open-diff">Open visual diff image ↗</button>` : ""}
             </div>
         </section>
     </main>${settingsDialog()}`;
+    if (state.pendingChangeFocusKey) {
+        const target = changeItems.find((item) => item.key === state.pendingChangeFocusKey);
+        const targetPage = target && pages[target.pageIndex];
+        const highlight = targetPage?.changeHighlights?.[target.changeIndex];
+        const regions = [...(highlight?.before ?? []), ...(highlight?.after ?? [])];
+        if (target && regions.length) {
+            const centerX = regions.reduce((total, item) => total + item.x + item.width / 2, 0) / regions.length;
+            const centerY = regions.reduce((total, item) => total + item.y + item.height / 2, 0) / regions.length;
+            const frame = root.querySelector(".page-frame");
+            if (frame) {
+                state.zoom = Math.max(state.zoom, 1.5);
+                state.panX = (0.5 - centerX) * frame.clientWidth * state.zoom;
+                state.panY = (0.5 - centerY) * frame.clientHeight * state.zoom;
+            }
+        } else if (target) {
+            state.zoom = Math.max(state.zoom, 1.5);
+            state.panX = 0;
+            state.panY = 0;
+        }
+        state.pendingChangeFocusKey = null;
+    }
     applyViewerTransform();
     if (page && state.mode === "pdf-js") void loadPdfJsPage(page);
     else if (page && state.mode !== "text-diff") void loadHighResolutionPage(page);
@@ -284,6 +376,24 @@ function renderResults() {
 function render() {
     if (state.result && !state.editingFiles) renderResults();
     else renderSetup();
+}
+
+function pageThumbnailItem(page, index) {
+    const density = getPageChangeDensity(page);
+    const changes = Math.max(getPageChangeCount([page]), page.textChanged || page.visualChanged ? 1 : 0);
+    const densityLabel = ["Zero", "Low", "Moderate", "High", "Very high"][density];
+    const pageNumber = page.pageNumber ?? index + 1;
+    const image = page.afterPngBase64 ?? page.beforePngBase64;
+    const description = `Page ${pageNumber}, ${changes} ${changes === 1 ? "change" : "changes"}, ${densityLabel.toLowerCase()} change density`;
+    const heatStrip = Array.from({ length: 4 }, (_, segment) =>
+        `<span class="page-heat-segment ${segment < density ? `page-heat-segment--${segment + 1}` : ""}"></span>`).join("");
+    return `<button class="page-thumbnail ${state.selectedPageIndex === index ? "active" : ""}" data-action="select-page" data-index="${index}" aria-label="${escapeHtml(description)}" aria-current="${state.selectedPageIndex === index ? "page" : "false"}" title="${escapeHtml(description)}">
+        <span class="page-thumbnail-image">${image
+            ? `<img src="data:image/png;base64,${escapeHtml(image)}" alt="">`
+            : `<span>${escapeHtml(pageNumber)}</span>`}</span>
+        <span class="page-heat-strip" aria-hidden="true">${heatStrip}</span>
+        <span class="page-thumbnail-number">${escapeHtml(pageNumber)}</span>
+    </button>`;
 }
 
 function chooseFile(side, file) {
@@ -322,6 +432,7 @@ async function compare() {
     try {
         state.result = await comparePdfs(state.before, state.after, serverUrl);
         state.selectedPageIndex = 0;
+        state.selectedChangeKey = null;
         state.mode = "side-by-side";
         state.zoom = 1;
         state.panX = 0;
@@ -412,8 +523,8 @@ async function loadPdfJsPage(page) {
         const frame = root.querySelector(".page-frame");
         const targetWidth = Math.max(1, (frame?.clientWidth || 600) * 3);
         const [before, after] = await Promise.all([
-            page.beforePngBase64 ? renderLocalPdfPage(pdfjs, state.before, pageNumber, targetWidth) : null,
-            page.afterPngBase64 ? renderLocalPdfPage(pdfjs, state.after, pageNumber, targetWidth) : null,
+            page.beforePngBase64 ? renderLocalPdfPage(pdfjs, state.before, page.beforePageNumber ?? pageNumber, targetWidth) : null,
+            page.afterPngBase64 ? renderLocalPdfPage(pdfjs, state.after, page.afterPageNumber ?? pageNumber, targetWidth) : null,
         ]);
         if (requestId !== pdfJsRequest) return;
         state.pdfJsPages.set(pageNumber, { before, after });
@@ -434,13 +545,38 @@ async function loadPdfJsPage(page) {
 
 function selectPage(index) {
     const pageCount = state.result?.pages.length ?? 0;
-    if (index < 0 || index >= pageCount || index === state.selectedPageIndex) return;
+    if (index < 0 || index >= pageCount || (index === state.selectedPageIndex && !state.selectedChangeKey)) return;
     state.selectedPageIndex = index;
+    state.selectedChangeKey = null;
     state.panX = 0;
     state.panY = 0;
     state.highResolutionError = "";
     state.pdfJsError = "";
     render();
+}
+
+function selectChange(item) {
+    if (!item) return;
+    state.selectedPageIndex = item.pageIndex;
+    state.selectedChangeKey = item.key;
+    state.pendingChangeFocusKey = item.key;
+    state.highResolutionError = "";
+    state.pdfJsError = "";
+    render();
+    [...root.querySelectorAll("[data-action='select-change']")]
+        .find((button) => button.dataset.changeKey === item.key)
+        ?.scrollIntoView({ block: "nearest" });
+}
+
+function navigateChange(direction) {
+    if (!state.result) return;
+    const items = getChangeItems(state.result.pages, state.changeFilter, state.ignoreFormattingWhitespace);
+    if (!items.length) return;
+    const selectedIndex = items.findIndex((item) => item.key === state.selectedChangeKey);
+    const nextIndex = selectedIndex < 0
+        ? direction > 0 ? 0 : items.length - 1
+        : selectedIndex + direction;
+    if (nextIndex >= 0 && nextIndex < items.length) selectChange(items[nextIndex]);
 }
 
 function openDifferenceImage() {
@@ -454,6 +590,18 @@ function openDifferenceImage() {
 
 root.addEventListener("change", (event) => {
     if (event.target.matches("[data-file]")) chooseFile(event.target.dataset.file, event.target.files?.[0]);
+    if (event.target.matches("[data-change-filter]")) {
+        state.changeFilter = event.target.value;
+        state.selectedChangeKey = null;
+        state.pendingChangeFocusKey = null;
+        render();
+    }
+    if (event.target.matches("[data-ignore-formatting]")) {
+        state.ignoreFormattingWhitespace = event.target.checked;
+        state.selectedChangeKey = null;
+        state.pendingChangeFocusKey = null;
+        render();
+    }
     if (event.target.matches("#view-mode")) {
         state.mode = event.target.value;
         state.panX = 0;
@@ -499,14 +647,35 @@ root.addEventListener("click", (event) => {
         case "back-to-results": state.editingFiles = false; state.error = ""; render(); break;
         case "change-files": state.editingFiles = true; render(); break;
         case "select-page": selectPage(Number(button.dataset.index)); break;
+        case "select-change": {
+            const item = getChangeItems(state.result?.pages ?? [], state.changeFilter, state.ignoreFormattingWhitespace)
+                .find((change) => change.key === button.dataset.changeKey);
+            selectChange(item);
+            break;
+        }
         case "previous-page": selectPage(state.selectedPageIndex - 1); break;
         case "next-page": selectPage(state.selectedPageIndex + 1); break;
+        case "previous-change": navigateChange(-1); break;
+        case "next-change": navigateChange(1); break;
         case "toggle-sidebar": state.sidebarCollapsed = !state.sidebarCollapsed; render(); break;
         case "zoom-out": state.zoom = Math.max(0.5, Math.round((state.zoom - 0.1) * 10) / 10); render(); break;
         case "zoom-in": state.zoom = Math.min(3, Math.round((state.zoom + 0.1) * 10) / 10); render(); break;
         case "fit-width": state.fit = "width"; state.zoom = 1; state.panX = 0; state.panY = 0; render(); break;
         case "fit-page": state.fit = "page"; state.zoom = 1; state.panX = 0; state.panY = 0; render(); break;
         case "open-diff": openDifferenceImage(); break;
+    }
+});
+
+window.addEventListener("keydown", (event) => {
+    if (!state.result || state.editingFiles || event.ctrlKey || event.metaKey || event.altKey ||
+        /^(INPUT|TEXTAREA|SELECT)$/.test(event.target?.tagName ?? "") || event.target?.isContentEditable) return;
+    const key = event.key.toLowerCase();
+    if (key === "j" || key === "n") {
+        event.preventDefault();
+        navigateChange(1);
+    } else if (key === "k" || key === "p") {
+        event.preventDefault();
+        navigateChange(-1);
     }
 });
 

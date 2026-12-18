@@ -80,10 +80,93 @@ class PdfComparisonRouteTest {
         val body = response.bodyAsText()
         val beforeWidths = highlightWidths(body, "beforeTextHighlights")
         val afterWidths = highlightWidths(body, "afterTextHighlights")
+        assertTrue(body.contains("\"change\":\"1 → 2\",\"before\":[{"))
         assertTrue(beforeWidths.isNotEmpty())
         assertTrue(afterWidths.isNotEmpty())
         assertTrue(beforeWidths.max() < 0.04, "before highlight should not span the unchanged text")
         assertTrue(afterWidths.max() < 0.04, "after highlight should not span the unchanged text")
+    }
+
+    @Test
+    fun `given revised contract metrics when compared then summaries preserve their labels and values`() = testApplication {
+        application { module() }
+
+        val response = client.post("/compare") {
+            setBody(
+                multipart(
+                    linesPdf(
+                        listOf(
+                            "Version: 1.0 (Baseline)",
+                            "Uptime 99.90%",
+                            "Scheduled maintenance notice at least 48 hours",
+                        ),
+                    ),
+                    linesPdf(
+                        listOf(
+                            "Version: 2.0 (Revised)",
+                            "Uptime 99.99%",
+                            "Scheduled maintenance notice at least 72 hours",
+                        ),
+                    ),
+                ),
+            )
+        }
+
+        assertEquals(HttpStatusCode.OK, response.status)
+        val body = response.bodyAsText()
+        assertTrue(body.contains("Version: 1.0 (Baseline) → 2.0 (Revised)"))
+        assertTrue(body.contains("Uptime 99.90% → 99.99%"))
+        assertTrue(body.contains("Maintenance notice 48h → 72h"))
+    }
+
+    @Test
+    fun `given a removed table when compared then it is summarized once without noisy word highlights`() = testApplication {
+        application { module() }
+
+        val response = client.post("/compare") {
+            setBody(multipart(tablePdf(includeTable = true), tablePdf(includeTable = false)))
+        }
+
+        assertEquals(HttpStatusCode.OK, response.status)
+        val body = response.bodyAsText()
+        assertTrue(body.contains("\"changes\":[\"Table removed\"]"))
+        assertTrue(body.contains("\"beforeTextHighlights\":[]"))
+        assertTrue(body.contains("\"afterTextHighlights\":[]"))
+        assertTrue(body.contains("\"change\":\"Table removed\",\"before\":[{"))
+    }
+
+    @Test
+    fun `given a pricing table shifted to another page when compared then it is reported as moved`() = testApplication {
+        application { module() }
+
+        val response = client.post("/compare") {
+            setBody(multipart(tablePagesPdf(tablePageNumber = 1), tablePagesPdf(tablePageNumber = 2)))
+        }
+
+        assertEquals(HttpStatusCode.OK, response.status)
+        val body = response.bodyAsText()
+        assertTrue(
+            body.contains("\"changes\":[\"Table moved from page 1 to page 2\"]"),
+            body.replace(Regex("\"(?:before|after|difference)PngBase64\":\"[^\"]*\""), "\"image\":\"…\""),
+        )
+        assertTrue(body.contains("\"change\":\"Table moved from page 1 to page 2\",\"before\":[{"))
+        assertFalse(body.contains("\"Table removed\""))
+        assertFalse(body.contains("\"Table added\""))
+    }
+
+    @Test
+    fun `given a tiny visual artifact when compared then it stays below the visual tolerance`() = testApplication {
+        application { module() }
+
+        val response = client.post("/compare") {
+            setBody(multipart(textPdf("SAME TEXT"), textPdf("SAME TEXT", addTinyMark = true)))
+        }
+
+        assertEquals(HttpStatusCode.OK, response.status)
+        val body = response.bodyAsText()
+        assertTrue(body.contains("\"textChanged\":false"))
+        assertTrue(body.contains("\"visualChanged\":false"))
+        assertFalse(body.contains("\"visualEqual\":false"))
     }
 
     @Test
@@ -136,6 +219,46 @@ class PdfComparisonRouteTest {
         assertTrue(body.contains("\"pageNumber\":2,\"textChanged\":true"))
         assertTrue(body.contains("\"pageNumber\":2,\"textChanged\":true,\"beforeText\":null"))
         assertTrue(body.contains("\"beforePngBase64\":null,\"afterPngBase64\":\""))
+    }
+
+    @Test
+    fun `given a page inserted in the middle when compared then later pages remain aligned`() = testApplication {
+        application { module() }
+        val before = multiPagePdf(listOf("ALPHA introduction", "BRAVO shared clauses", "CHARLIE conclusion"))
+        val after = multiPagePdf(listOf("ALPHA introduction", "NEW inserted section", "BRAVO shared clauses", "CHARLIE conclusion"))
+
+        val response = client.post("/compare") {
+            setBody(multipart(before, after))
+        }
+
+        assertEquals(HttpStatusCode.OK, response.status)
+        val body = response.bodyAsText()
+        assertTrue(body.contains("\"pageNumber\":2,\"textChanged\":true,\"beforeText\":null"))
+        assertTrue(body.contains("\"changes\":[\"Page added\"],\"beforePageNumber\":null,\"afterPageNumber\":2"))
+        assertTrue(body.contains("\"visualChanged\":false"))
+        assertTrue(body.contains("\"beforePngBase64\":null,\"afterPngBase64\":\""))
+        assertTrue(body.contains("\"differencePercent\":0.0,\"differencePngBase64\":null"))
+        assertTrue(body.contains("\"pageNumber\":3,\"textChanged\":false,\"beforeText\":null,\"afterText\":null,\"changes\":[],\"beforePageNumber\":2,\"afterPageNumber\":3"))
+        assertTrue(body.contains("\"pageNumber\":4,\"textChanged\":false,\"beforeText\":null,\"afterText\":null,\"changes\":[],\"beforePageNumber\":3,\"afterPageNumber\":4"))
+
+        val renderedAddedPage = client.post("/render-page") {
+            setBody(multipart(before, after, pageNumber = 2))
+        }
+        assertEquals(HttpStatusCode.OK, renderedAddedPage.status)
+        assertTrue(renderedAddedPage.bodyAsText().contains("\"beforePngBase64\":null"))
+        assertNotNull(decodedPng(renderedAddedPage.bodyAsText(), "afterPngBase64"))
+    }
+
+    @Test
+    fun `given a changed page count footer when compared then it is summarized as low impact metadata`() = testApplication {
+        application { module() }
+
+        val response = client.post("/compare") {
+            setBody(multipart(linesPdf(listOf("Page 1 of 3")), linesPdf(listOf("Page 1 of 4"))))
+        }
+
+        assertEquals(HttpStatusCode.OK, response.status)
+        assertTrue(response.bodyAsText().contains("Page count footer: 3 → 4"))
     }
 
     @Test
@@ -228,7 +351,7 @@ class PdfComparisonRouteTest {
         return Files.readAllBytes(projectRoot.resolve("server/test/resources/sample-pdfs/$name"))
     }
 
-    private fun textPdf(text: String): ByteArray {
+    private fun textPdf(text: String, addTinyMark: Boolean = false): ByteArray {
         val output = ByteArrayOutputStream()
         PDDocument().use { document ->
             val page = PDPage(PDRectangle.LETTER)
@@ -239,6 +362,119 @@ class PdfComparisonRouteTest {
                 content.newLineAtOffset(50f, 700f)
                 content.showText(text)
                 content.endText()
+                if (addTinyMark) {
+                    content.addRect(300f, 400f, 1f, 1f)
+                    content.fill()
+                }
+            }
+            document.save(output)
+        }
+        return output.toByteArray()
+    }
+
+    private fun linesPdf(lines: List<String>): ByteArray {
+        val output = ByteArrayOutputStream()
+        PDDocument().use { document ->
+            val page = PDPage(PDRectangle.LETTER)
+            document.addPage(page)
+            PDPageContentStream(document, page).use { content ->
+                content.beginText()
+                content.setFont(PDType1Font(Standard14Fonts.FontName.HELVETICA), 18f)
+                content.newLineAtOffset(50f, 700f)
+                lines.forEachIndexed { index, line ->
+                    if (index > 0) content.newLineAtOffset(0f, -24f)
+                    content.showText(line)
+                }
+                content.endText()
+            }
+            document.save(output)
+        }
+        return output.toByteArray()
+    }
+
+    private fun multiPagePdf(pageTexts: List<String>): ByteArray {
+        val output = ByteArrayOutputStream()
+        PDDocument().use { document ->
+            pageTexts.forEach { text ->
+                val page = PDPage(PDRectangle.LETTER)
+                document.addPage(page)
+                PDPageContentStream(document, page).use { content ->
+                    content.beginText()
+                    content.setFont(PDType1Font(Standard14Fonts.FontName.HELVETICA), 18f)
+                    content.newLineAtOffset(50f, 700f)
+                    content.showText(text)
+                    content.endText()
+                }
+            }
+            document.save(output)
+        }
+        return output.toByteArray()
+    }
+
+    private fun tablePdf(includeTable: Boolean): ByteArray {
+        val output = ByteArrayOutputStream()
+        PDDocument().use { document ->
+            val page = PDPage(PDRectangle.LETTER)
+            document.addPage(page)
+            PDPageContentStream(document, page).use { content ->
+                fun write(text: String, x: Float, y: Float) {
+                    content.beginText()
+                    content.setFont(PDType1Font(Standard14Fonts.FontName.HELVETICA), 12f)
+                    content.newLineAtOffset(x, y)
+                    content.showText(text)
+                    content.endText()
+                }
+
+                write("Pricing", 50f, 700f)
+                if (includeTable) {
+                    listOf(
+                        listOf("SKU Code", "Service Component", "Capacity"),
+                        listOf("HCS-01", "Compute Nodes", "16 vCPU"),
+                        listOf("HCS-02", "Encrypted Storage", "10 TB"),
+                        listOf("HCS-03", "VPN Gateway", "1 Gbps"),
+                    ).forEachIndexed { rowIndex, row ->
+                        val y = 650f - rowIndex * 24f
+                        write(row[0], 50f, y)
+                        write(row[1], 170f, y)
+                        write(row[2], 400f, y)
+                    }
+                }
+            }
+            document.save(output)
+        }
+        return output.toByteArray()
+    }
+
+    private fun tablePagesPdf(tablePageNumber: Int): ByteArray {
+        val output = ByteArrayOutputStream()
+        PDDocument().use { document ->
+            (1..2).forEach { pageNumber ->
+                val page = PDPage(PDRectangle.LETTER)
+                document.addPage(page)
+                PDPageContentStream(document, page).use { content ->
+                    fun write(text: String, x: Float, y: Float) {
+                        content.beginText()
+                        content.setFont(PDType1Font(Standard14Fonts.FontName.HELVETICA), 12f)
+                        content.newLineAtOffset(x, y)
+                        content.showText(text)
+                        content.endText()
+                    }
+
+                    write(if (pageNumber == 1) "Pricing" else "Service Terms", 50f, 700f)
+                    if (pageNumber == tablePageNumber) {
+                        listOf(
+                            listOf("SKU Code", "Service Component", "Capacity"),
+                            listOf("HCS-01", "Compute Nodes", "16 vCPU"),
+                            listOf("HCS-02", "Encrypted Storage", "10 TB"),
+                            listOf("HCS-03", "VPN Gateway", "1 Gbps"),
+                        ).forEachIndexed { rowIndex, row ->
+                            val y = 650f - rowIndex * 24f
+                            write(row[0], 50f, y)
+                            write(row[1], 170f, y)
+                            write(row[2], 400f, y)
+                        }
+                    }
+                }
             }
             document.save(output)
         }

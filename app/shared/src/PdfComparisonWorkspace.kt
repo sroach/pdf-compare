@@ -1,5 +1,10 @@
 package gy.roach.pdfcompare
 
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -23,6 +28,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -30,10 +36,14 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.PlainTooltip
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
@@ -41,7 +51,11 @@ import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TooltipAnchorPosition
+import androidx.compose.material3.TooltipBox
+import androidx.compose.material3.TooltipDefaults
 import androidx.compose.material3.lightColorScheme
+import androidx.compose.material3.rememberTooltipState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -87,6 +101,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import org.jetbrains.compose.resources.decodeToImageBitmap
 import org.w3c.dom.HTMLInputElement
+import org.w3c.dom.HTMLElement
 import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
 import kotlin.js.ExperimentalWasmJsInterop
@@ -100,7 +115,6 @@ private val WorkspaceText = Color(0xFF111827)
 private val WorkspaceMuted = Color(0xFF64748B)
 private val WorkspaceGreen = Color(0xFF16A34A)
 private val WorkspaceRed = Color(0xFFDC2626)
-private val WorkspaceAmber = Color(0xFFD97706)
 private const val PDF_JS_RENDER_ZOOM_HEADROOM = 3f
 
 private enum class ComparisonViewMode(val label: String) {
@@ -114,6 +128,9 @@ private enum class PageFitMode(val label: String) {
     WIDTH("Fit width"),
     PAGE("Fit page"),
 }
+
+private fun filePaneLabel(label: String, fileName: String?, pageNumber: Int?): String =
+    "$label · ${fileName ?: "$label PDF"}${pageNumber?.let { " · PDF page $it" }.orEmpty()}"
 
 @Composable
 internal fun PdfComparisonWorkspace(state: PdfComparisonUiState, viewModel: PdfComparisonViewModel) {
@@ -491,31 +508,52 @@ private fun FileStatusBar(
     ) {
         FileNameStatus(label = "Before", name = beforeName, modifier = Modifier.weight(1f))
         FileNameStatus(label = "After", name = afterName, modifier = Modifier.weight(1f))
-        TextButton(onClick = onChangeFiles, modifier = Modifier.handCursor()) {
-            Text("Change files", maxLines = 1)
+        WorkspaceTooltip("Choose different PDFs") {
+            OutlinedButton(onClick = onChangeFiles, modifier = Modifier.handCursor()) {
+                Text("Change files", maxLines = 1)
+            }
         }
-        IconButton(
-            onClick = onOpenSettings,
-            modifier = Modifier
-                .semantics { contentDescription = "Advanced settings" }
-                .handCursor(),
-        ) {
-            Text("⚙", color = WorkspaceMuted)
+        WorkspaceTooltip("Comparison settings") {
+            IconButton(
+                onClick = onOpenSettings,
+                modifier = Modifier
+                    .semantics { contentDescription = "Comparison settings" }
+                    .handCursor(),
+            ) {
+                Text("⚙", color = WorkspaceMuted)
+            }
         }
     }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun WorkspaceTooltip(text: String, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+    TooltipBox(
+        positionProvider = TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Above),
+        tooltip = { PlainTooltip { Text(text) } },
+        state = rememberTooltipState(),
+        modifier = modifier,
+        content = content,
+    )
 }
 
 @Composable
 private fun FileNameStatus(label: String, name: String, modifier: Modifier = Modifier) {
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(1.dp)) {
         Text(label, style = MaterialTheme.typography.labelSmall, color = WorkspaceMuted)
-        Text(
-            name,
-            style = MaterialTheme.typography.labelMedium,
-            color = WorkspaceText,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
+        WorkspaceTooltip(name, Modifier.fillMaxWidth()) {
+            Text(
+                name,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .semantics { contentDescription = name },
+                style = MaterialTheme.typography.labelMedium,
+                color = WorkspaceText,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
     }
 }
 
@@ -539,17 +577,68 @@ private fun ComparisonResults(
     }
 
     var selectedPageIndex by remember(result) { mutableIntStateOf(0) }
+    var selectedChangeKey by remember(result) { mutableStateOf<String?>(null) }
+    var changeFilter by remember(result) { mutableStateOf(PdfChangeFilter.ALL) }
+    var ignoreFormatting by remember(result) { mutableStateOf(false) }
     var zoom by remember(result) { mutableFloatStateOf(1f) }
     var pan by remember(result) { mutableStateOf(Offset.Zero) }
     var viewMode by remember(result) { mutableStateOf(ComparisonViewMode.SIDE_BY_SIDE) }
     var fitMode by remember(result) { mutableStateOf(PageFitMode.PAGE) }
     var sidebarExpanded by remember(result) { mutableStateOf(true) }
     var overlayOpacity by remember(result) { mutableFloatStateOf(0.5f) }
+    val changeItems = getPdfChangeItems(result.pages, changeFilter, ignoreFormatting)
+    val selectedChangeIndex = changeItems.indexOfFirst { it.key == selectedChangeKey }
+    val selectedChange = changeItems.getOrNull(selectedChangeIndex)
     val page = result.pages[selectedPageIndex.coerceIn(result.pages.indices)]
+    val focusedChange = selectedChange?.takeIf { it.pageIndex == selectedPageIndex }
+    val focusedHighlights = focusedChange?.let { item ->
+        page.changeHighlights.getOrNull(item.changeIndex)
+    }
+    val reviewPage = if (focusedChange != null) {
+        page.copy(
+            beforeTextHighlights = if (focusedChange.visual) emptyList() else focusedHighlights?.before ?: page.beforeTextHighlights,
+            afterTextHighlights = if (focusedChange.visual) emptyList() else focusedHighlights?.after ?: page.afterTextHighlights,
+        )
+    } else {
+        page
+    }
     val highResolutionPage = highResolutionPages[page.pageNumber]
     val pageRenderError = highResolutionErrorMessage.takeIf { highResolutionErrorPage == page.pageNumber }
+    val previewStatus = when {
+        viewMode == ComparisonViewMode.PDF_JS || viewMode == ComparisonViewMode.TEXT_DIFF -> null
+        loadingHighResolutionPage == page.pageNumber -> "Loading sharper preview…"
+        highResolutionPage != null -> "Sharper preview · ${highResolutionPage.dpi.toInt()} DPI"
+        pageRenderError != null -> "Sharper preview unavailable; standard preview shown"
+        else -> null
+    }
     val textDiffCount = result.pages.count { it.textChanged }
     val visualDiffCount = result.pages.count { it.visualChanged }
+
+    fun selectChange(item: PdfChangeItem) {
+        selectedPageIndex = item.pageIndex
+        selectedChangeKey = item.key
+        val targetPage = result.pages[item.pageIndex]
+        val target = targetPage.changeHighlights.getOrNull(item.changeIndex)
+        val regions = (target?.before.orEmpty() + target?.after.orEmpty())
+        zoom = maxOf(zoom, 1.5f)
+        pan = if (regions.isEmpty()) {
+            Offset.Zero
+        } else {
+            val centerX = regions.map { it.x + it.width / 2 }.average().toFloat()
+            val centerY = regions.map { it.y + it.height / 2 }.average().toFloat()
+            boundedPan(Offset((0.5f - centerX) * zoom, (0.5f - centerY) * zoom), zoom)
+        }
+    }
+
+    fun navigateChange(direction: Int) {
+        if (changeItems.isEmpty()) return
+        val nextIndex = if (selectedChangeIndex < 0) {
+            if (direction > 0) 0 else changeItems.lastIndex
+        } else {
+            selectedChangeIndex + direction
+        }
+        changeItems.getOrNull(nextIndex)?.let(::selectChange)
+    }
 
     LaunchedEffect(result, page.pageNumber, viewMode) {
         if (viewMode != ComparisonViewMode.PDF_JS) onRequestHighResolutionPage(page.pageNumber)
@@ -560,9 +649,10 @@ private fun ComparisonResults(
             .fillMaxSize()
             .background(WorkspaceBackground),
     ) {
-        val showSidebar = sidebarExpanded && maxWidth >= 650.dp
+        val compact = maxWidth < 650.dp
+        val showSidebar = sidebarExpanded && !compact
         val sidebarWidth = when {
-            maxWidth < 650.dp -> 0.dp
+            compact -> 0.dp
             showSidebar -> 300.dp
             else -> 48.dp
         }
@@ -570,35 +660,66 @@ private fun ComparisonResults(
             ComparisonSidebar(
                 result = result,
                 selectedPageIndex = selectedPageIndex,
+                selectedChangeKey = selectedChangeKey,
+                changeItems = changeItems,
+                changeFilter = changeFilter,
+                ignoreFormatting = ignoreFormatting,
                 textDiffCount = textDiffCount,
                 visualDiffCount = visualDiffCount,
                 expanded = showSidebar,
                 width = sidebarWidth,
                 onToggle = { sidebarExpanded = !sidebarExpanded },
-                onSelectPage = {
-                    selectedPageIndex = it
+                onSelectPage = { index ->
+                    selectedPageIndex = index
+                    selectedChangeKey = null
+                    zoom = 1f
                     pan = Offset.Zero
                 },
+                onSelectChange = ::selectChange,
+                onFilterChange = { changeFilter = it; selectedChangeKey = null },
+                onIgnoreFormattingChange = { ignoreFormatting = it; selectedChangeKey = null },
             )
             Column(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxHeight(),
             ) {
+                if (compact) {
+                    PageThumbnailRail(
+                        pages = result.pages,
+                        selectedPageIndex = selectedPageIndex,
+                        compact = true,
+                        onSelectPage = { index ->
+                            selectedPageIndex = index
+                            selectedChangeKey = null
+                            zoom = 1f
+                            pan = Offset.Zero
+                        },
+                    )
+                }
                 ViewerToolbar(
                     selectedPage = selectedPageIndex,
                     pageCount = result.pages.size,
+                    selectedChangeIndex = selectedChangeIndex,
+                    changeCount = changeItems.size,
                     viewMode = viewMode,
                     zoom = zoom,
                     fitMode = fitMode,
+                    previewStatus = previewStatus,
+                    hasDifferenceImage = page.visualChanged && page.differencePngBase64 != null,
+                    onOpenDifferenceImage = { page.differencePngBase64?.let(::openWorkspaceDifferenceImage) },
                     onPrevious = {
                         selectedPageIndex--
+                        selectedChangeKey = null
                         pan = Offset.Zero
                     },
                     onNext = {
                         selectedPageIndex++
+                        selectedChangeKey = null
                         pan = Offset.Zero
                     },
+                    onPreviousChange = { navigateChange(-1) },
+                    onNextChange = { navigateChange(1) },
                     onModeChange = {
                         viewMode = it
                         pan = Offset.Zero
@@ -614,12 +735,11 @@ private fun ComparisonResults(
                     },
                 )
                 PageReviewCanvas(
-                    page = page,
+                    page = reviewPage,
+                    focusedChange = focusedChange != null,
                     beforeUpload = beforeUpload,
                     afterUpload = afterUpload,
                     highResolutionPage = highResolutionPage,
-                    isHighResolutionLoading = loadingHighResolutionPage == page.pageNumber,
-                    highResolutionErrorMessage = pageRenderError,
                     viewMode = viewMode,
                     fitMode = fitMode,
                     zoom = zoom,
@@ -638,12 +758,19 @@ private fun ComparisonResults(
 private fun ComparisonSidebar(
     result: PdfComparison,
     selectedPageIndex: Int,
+    selectedChangeKey: String?,
+    changeItems: List<PdfChangeItem>,
+    changeFilter: PdfChangeFilter,
+    ignoreFormatting: Boolean,
     textDiffCount: Int,
     visualDiffCount: Int,
     expanded: Boolean,
     width: Dp,
     onToggle: () -> Unit,
     onSelectPage: (Int) -> Unit,
+    onSelectChange: (PdfChangeItem) -> Unit,
+    onFilterChange: (PdfChangeFilter) -> Unit,
+    onIgnoreFormattingChange: (Boolean) -> Unit,
 ) {
     Column(
         modifier = Modifier
@@ -687,25 +814,43 @@ private fun ComparisonSidebar(
                     .padding(horizontal = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Text("Comparison summary", style = MaterialTheme.typography.labelLarge, color = WorkspaceMuted)
+                Text(
+                    "Comparison summary",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = WorkspaceText,
+                    fontWeight = FontWeight.SemiBold,
+                )
                 MetricBadge("Pages", "${result.beforePageCount} → ${result.afterPageCount}", BadgeTone.NEUTRAL)
                 MetricBadge(
-                    "Text diffs",
+                    "Pages with text changes",
                     textDiffCount.toString(),
                     if (textDiffCount == 0) BadgeTone.SUCCESS else BadgeTone.MODIFIED,
                 )
                 MetricBadge(
-                    "Visual diffs",
+                    "Pages with visual changes",
                     visualDiffCount.toString(),
                     if (visualDiffCount == 0) BadgeTone.SUCCESS else BadgeTone.MODIFIED,
                 )
                 Text(
-                    if (textDiffCount == 0 && visualDiffCount == 0) "No differences found" else "Differences found",
+                    if (textDiffCount == 0 && visualDiffCount == 0) "✓ No differences found" else "! Differences found",
                     style = MaterialTheme.typography.labelMedium,
-                    color = if (textDiffCount == 0 && visualDiffCount == 0) WorkspaceGreen else WorkspaceAmber,
+                    color = if (textDiffCount == 0 && visualDiffCount == 0) Color(0xFF166534) else Color(0xFF8A4B08),
+                    fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.padding(top = 2.dp, bottom = 4.dp),
                 )
             }
+            Text(
+                "Pages · change density",
+                modifier = Modifier.padding(start = 16.dp, top = 10.dp, bottom = 2.dp),
+                style = MaterialTheme.typography.labelLarge,
+                color = WorkspaceText,
+                fontWeight = FontWeight.SemiBold,
+            )
+            PageThumbnailRail(
+                pages = result.pages,
+                selectedPageIndex = selectedPageIndex,
+                onSelectPage = onSelectPage,
+            )
             Box(
                 Modifier
                     .fillMaxWidth()
@@ -714,26 +859,178 @@ private fun ComparisonSidebar(
                     .background(WorkspaceBorder),
             )
             Text(
-                "Change list",
+                "Change items (${changeItems.size})",
                 modifier = Modifier.padding(start = 16.dp, top = 12.dp, bottom = 4.dp),
                 style = MaterialTheme.typography.labelLarge,
+                color = WorkspaceText,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Text(
+                "Filtered individual summaries",
+                modifier = Modifier.padding(start = 16.dp, bottom = 4.dp),
+                style = MaterialTheme.typography.labelSmall,
                 color = WorkspaceMuted,
             )
+            Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp),
+            ) {
+                SingleChoiceSegmentedButtonRow {
+                    PdfChangeFilter.values().forEachIndexed { index, filter ->
+                        SegmentedButton(
+                            selected = changeFilter == filter,
+                            onClick = { onFilterChange(filter) },
+                            shape = SegmentedButtonDefaults.itemShape(index, PdfChangeFilter.values().size),
+                            modifier = Modifier.height(32.dp),
+                        ) {
+                            Text(filter.label, maxLines = 1, style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Checkbox(
+                    checked = ignoreFormatting,
+                    onCheckedChange = onIgnoreFormattingChange,
+                    modifier = Modifier.size(32.dp),
+                )
+                Text(
+                    "Ignore formatting or whitespace",
+                    modifier = Modifier.clickable { onIgnoreFormattingChange(!ignoreFormatting) },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = WorkspaceMuted,
+                )
+            }
             LazyColumn(
                 modifier = Modifier.weight(1f),
                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                itemsIndexed(result.pages) { index, page ->
-                    PageNavigationRow(
-                        page = page,
-                        selected = selectedPageIndex == index,
-                        onClick = { onSelectPage(index) },
+                itemsIndexed(changeItems, key = { _, item -> item.key }) { _, item ->
+                    ChangeNavigationRow(
+                        page = result.pages[item.pageIndex],
+                        item = item,
+                        selected = selectedChangeKey == item.key,
+                        onClick = { onSelectChange(item) },
                     )
+                }
+                if (changeItems.isEmpty()) {
+                    item {
+                        Text(
+                            "No changes match this filter.",
+                            modifier = Modifier.padding(12.dp),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = WorkspaceMuted,
+                        )
+                    }
                 }
             }
         }
     }
+}
+
+@Composable
+private fun PageThumbnailRail(
+    pages: List<PdfPageComparison>,
+    selectedPageIndex: Int,
+    compact: Boolean = false,
+    onSelectPage: (Int) -> Unit,
+) {
+    Column {
+        if (compact) {
+            Text(
+                "Pages · change density",
+                modifier = Modifier.padding(start = 12.dp, top = 6.dp),
+                style = MaterialTheme.typography.labelMedium,
+                color = WorkspaceText,
+                fontWeight = FontWeight.SemiBold,
+            )
+        }
+        LazyRow(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(100.dp),
+            contentPadding = PaddingValues(horizontal = if (compact) 12.dp else 8.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            itemsIndexed(pages, key = { index, page -> "${page.pageNumber}:$index" }) { index, page ->
+                PageThumbnail(
+                    page = page,
+                    selected = selectedPageIndex == index,
+                    onClick = { onSelectPage(index) },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PageThumbnail(page: PdfPageComparison, selected: Boolean, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(6.dp)
+    val thumbnail = remember(page.beforePngBase64, page.afterPngBase64) {
+        (page.afterPngBase64 ?: page.beforePngBase64)?.let(::decodeWorkspacePng)
+    }
+    val density = getPdfChangeDensity(page)
+    val changeCount = maxOf(page.changes.size, if (page.textChanged || page.visualChanged) 1 else 0)
+    val densityLabel = listOf("zero", "low", "moderate", "high", "very high")[density]
+    Column(
+        modifier = Modifier
+            .width(54.dp)
+            .clip(shape)
+            .background(if (selected) Color(0xFFF1F4FF) else Color.Transparent)
+            .border(1.dp, if (selected) Color(0xFFCBD6FF) else Color.Transparent, shape)
+            .clickable(onClick = onClick)
+            .handCursor()
+            .semantics {
+                contentDescription = "Page ${page.pageNumber}, $changeCount changes, $densityLabel change density"
+            }
+            .padding(3.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        if (thumbnail != null) {
+            Image(
+                bitmap = thumbnail,
+                contentDescription = null,
+                modifier = Modifier
+                    .size(width = 40.dp, height = 58.dp)
+                    .background(Color.White)
+                    .border(1.dp, WorkspaceBorder, RoundedCornerShape(2.dp)),
+                contentScale = ContentScale.Fit,
+            )
+        } else {
+            Box(
+                modifier = Modifier
+                    .size(width = 40.dp, height = 58.dp)
+                    .background(Color(0xFFF1F5F9), RoundedCornerShape(2.dp))
+                    .border(1.dp, WorkspaceBorder, RoundedCornerShape(2.dp)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(page.pageNumber.toString(), style = MaterialTheme.typography.labelSmall, color = WorkspaceMuted)
+            }
+        }
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+            repeat(4) { segment ->
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(4.dp)
+                        .clip(RoundedCornerShape(2.dp))
+                        .background(if (segment < density) pageDensityColor(segment) else Color(0xFFE2E8F0)),
+                )
+            }
+        }
+        Text(page.pageNumber.toString(), style = MaterialTheme.typography.labelSmall, color = WorkspaceMuted)
+    }
+}
+
+private fun pageDensityColor(segment: Int): Color = when (segment) {
+    0 -> Color(0xFFEAB308)
+    1 -> Color(0xFFF97316)
+    2 -> Color(0xFFEF4444)
+    else -> Color(0xFFB91C1C)
 }
 
 private enum class BadgeTone { NEUTRAL, SUCCESS, MODIFIED, DELETED, INSERTED }
@@ -768,7 +1065,12 @@ private fun MetricBadge(label: String, value: String, tone: BadgeTone) {
 }
 
 @Composable
-private fun PageNavigationRow(page: PdfPageComparison, selected: Boolean, onClick: () -> Unit) {
+private fun ChangeNavigationRow(
+    page: PdfPageComparison,
+    item: PdfChangeItem,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
     val shape = RoundedCornerShape(8.dp)
     val thumbnail = remember(page.beforePngBase64, page.afterPngBase64) {
         (page.beforePngBase64 ?: page.afterPngBase64)?.let(::decodeWorkspacePng)
@@ -806,22 +1108,59 @@ private fun PageNavigationRow(page: PdfPageComparison, selected: Boolean, onClic
         }
         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text("Page ${page.pageNumber}", style = MaterialTheme.typography.labelMedium, color = WorkspaceText)
-            Text(
-                text = when {
-                    page.textChanged && page.visualChanged -> "Text + visual changes"
-                    page.textChanged -> "Text changed"
-                    page.visualChanged -> "Visual changed"
-                    else -> "No changes"
-                },
-                style = MaterialTheme.typography.labelSmall,
-                color = when {
-                    page.textChanged || page.visualChanged -> WorkspaceAmber
-                    else -> WorkspaceGreen
-                },
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            ChangeSummaryBadge(item.change)
         }
+    }
+}
+
+
+@Composable
+private fun ChangeSummaryBadge(change: String) {
+    val presentation = classifyPdfChange(change)
+    val lowPriority = change.startsWith("Page count footer:", ignoreCase = true)
+    val typeColors = when (presentation.type) {
+        PdfChangeType.MODIFIED -> Color(0xFFFFF3D4) to Color(0xFF8B5A00)
+        PdfChangeType.ADDED -> Color(0xFFDCFCE7) to Color(0xFF166534)
+        PdfChangeType.REMOVED -> Color(0xFFFEE2E2) to Color(0xFF991B1B)
+        PdfChangeType.MOVED -> Color(0xFFE0E7FF) to Color(0xFF3730A3)
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Surface(shape = RoundedCornerShape(50), color = typeColors.first) {
+                Text(
+                    presentation.type.label,
+                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = typeColors.second,
+                )
+            }
+            Surface(
+                shape = RoundedCornerShape(50),
+                color = when {
+                    presentation.highSignificance -> Color(0xFFFFE8CC)
+                    lowPriority -> MaterialTheme.colorScheme.surfaceVariant
+                    else -> Color(0xFFF1F5F9)
+                },
+            ) {
+                Text(
+                    when {
+                        presentation.highSignificance -> "High significance"
+                        lowPriority -> "Low priority"
+                        else -> "Wording"
+                    },
+                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (presentation.highSignificance) Color(0xFF9A4F00) else WorkspaceMuted,
+                )
+            }
+        }
+        Text(
+            change,
+            style = MaterialTheme.typography.labelSmall,
+            color = WorkspaceMuted,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 
@@ -829,11 +1168,18 @@ private fun PageNavigationRow(page: PdfPageComparison, selected: Boolean, onClic
 private fun ViewerToolbar(
     selectedPage: Int,
     pageCount: Int,
+    selectedChangeIndex: Int,
+    changeCount: Int,
     viewMode: ComparisonViewMode,
     zoom: Float,
     fitMode: PageFitMode,
+    previewStatus: String?,
+    hasDifferenceImage: Boolean,
+    onOpenDifferenceImage: () -> Unit,
     onPrevious: () -> Unit,
     onNext: () -> Unit,
+    onPreviousChange: () -> Unit,
+    onNextChange: () -> Unit,
     onModeChange: (ComparisonViewMode) -> Unit,
     onZoomChange: (Float) -> Unit,
     onFitChange: (PageFitMode) -> Unit,
@@ -875,6 +1221,26 @@ private fun ViewerToolbar(
             ToolbarIconButton("›", "Next page", onClick = onNext, enabled = selectedPage < pageCount - 1)
         }
 
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+            ToolbarIconButton(
+                "‹",
+                "Previous change (K or P)",
+                onClick = onPreviousChange,
+                enabled = selectedChangeIndex > 0,
+            )
+            Text(
+                if (selectedChangeIndex >= 0) "${selectedChangeIndex + 1} / $changeCount changes" else "$changeCount changes",
+                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                color = WorkspaceMuted,
+            )
+            ToolbarIconButton(
+                "›",
+                "Next change (J or N)",
+                onClick = onNextChange,
+                enabled = changeCount > 0 && selectedChangeIndex < changeCount - 1,
+            )
+        }
+
         SingleChoiceSegmentedButtonRow {
             ComparisonViewMode.values().forEachIndexed { index, mode ->
                 SegmentedButton(
@@ -904,6 +1270,23 @@ private fun ViewerToolbar(
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             FitToggleButton(PageFitMode.WIDTH, fitMode == PageFitMode.WIDTH, onFitChange)
             FitToggleButton(PageFitMode.PAGE, fitMode == PageFitMode.PAGE, onFitChange)
+        }
+        previewStatus?.let { status ->
+            Surface(shape = RoundedCornerShape(7.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
+                Text(
+                    status,
+                    modifier = Modifier.widthIn(max = 220.dp).padding(horizontal = 8.dp, vertical = 6.dp),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = WorkspaceMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        if (hasDifferenceImage) {
+            TextButton(onClick = onOpenDifferenceImage, modifier = Modifier.handCursor()) {
+                Text("Open visual diff image ↗", maxLines = 1)
+            }
         }
     }
 }
@@ -946,11 +1329,10 @@ private fun FitToggleButton(mode: PageFitMode, selected: Boolean, onFitChange: (
 @Composable
 private fun PageReviewCanvas(
     page: PdfPageComparison,
+    focusedChange: Boolean,
     beforeUpload: PdfUpload?,
     afterUpload: PdfUpload?,
     highResolutionPage: PdfHighResolutionPage?,
-    isHighResolutionLoading: Boolean,
-    highResolutionErrorMessage: String?,
     viewMode: ComparisonViewMode,
     fitMode: PageFitMode,
     zoom: Float,
@@ -992,11 +1374,11 @@ private fun PageReviewCanvas(
                 val (beforeImage, afterImage) = coroutineScope {
                     val before = async {
                         if (page.beforePngBase64 == null) null
-                        else renderPdfJsPage(beforeFile, page.pageNumber, targetWidthPx)
+                        else renderPdfJsPage(beforeFile, page.beforePageNumber ?: page.pageNumber, targetWidthPx)
                     }
                     val after = async {
                         if (page.afterPngBase64 == null) null
-                        else renderPdfJsPage(afterFile, page.pageNumber, targetWidthPx)
+                        else renderPdfJsPage(afterFile, page.afterPageNumber ?: page.pageNumber, targetWidthPx)
                     }
                     before.await() to after.await()
                 }
@@ -1019,8 +1401,9 @@ private fun PageReviewCanvas(
                 horizontalArrangement = Arrangement.spacedBy(16.dp),
             ) {
                 PageImagePanel(
-                    label = "Before",
-                    pageNumber = page.pageNumber,
+                    label = filePaneLabel("Before", beforeUpload?.name, page.beforePageNumber),
+                    pageNumber = page.beforePageNumber,
+                    fallbackPageNumber = page.pageNumber,
                     imageBase64 = highResolutionPage?.beforePngBase64 ?: page.beforePngBase64,
                     highlights = page.beforeTextHighlights,
                     highlightColor = WorkspaceRed,
@@ -1028,11 +1411,13 @@ private fun PageReviewCanvas(
                     zoom = zoom,
                     pan = pan,
                     onPanBy = onPanBy,
+                    focusedChange = focusedChange,
                     modifier = Modifier.weight(1f),
                 )
                 PageImagePanel(
-                    label = "After",
-                    pageNumber = page.pageNumber,
+                    label = filePaneLabel("After", afterUpload?.name, page.afterPageNumber),
+                    pageNumber = page.afterPageNumber,
+                    fallbackPageNumber = page.pageNumber,
                     imageBase64 = highResolutionPage?.afterPngBase64 ?: page.afterPngBase64,
                     highlights = page.afterTextHighlights,
                     highlightColor = WorkspaceGreen,
@@ -1040,6 +1425,7 @@ private fun PageReviewCanvas(
                     zoom = zoom,
                     pan = pan,
                     onPanBy = onPanBy,
+                    focusedChange = focusedChange,
                     modifier = Modifier.weight(1f),
                 )
             }
@@ -1070,18 +1456,26 @@ private fun PageReviewCanvas(
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     OverlayPagePanel(
                         page = page,
+                        beforeName = beforeUpload?.name,
+                        afterName = afterUpload?.name,
                         highResolutionPage = highResolutionPage,
                         fitMode = fitMode,
                         zoom = zoom,
                         pan = pan,
                         afterOpacity = overlayOpacity,
                         onPanBy = onPanBy,
+                        focusedChange = focusedChange,
                         modifier = Modifier.fillMaxSize(),
                     )
                 }
             }
 
-            ComparisonViewMode.TEXT_DIFF -> TextDiffReview(page = page, modifier = Modifier.fillMaxSize())
+            ComparisonViewMode.TEXT_DIFF -> TextDiffReview(
+                page = page,
+                beforeName = beforeUpload?.name,
+                afterName = afterUpload?.name,
+                modifier = Modifier.fillMaxSize(),
+            )
 
             ComparisonViewMode.PDF_JS -> {
                 when {
@@ -1098,8 +1492,9 @@ private fun PageReviewCanvas(
                         horizontalArrangement = Arrangement.spacedBy(16.dp),
                     ) {
                         PageImagePanel(
-                            label = "Before · PDF.js",
-                            pageNumber = page.pageNumber,
+                            label = filePaneLabel("Before", beforeUpload?.name, page.beforePageNumber),
+                            pageNumber = page.beforePageNumber,
+                            fallbackPageNumber = page.pageNumber,
                             imageBase64 = pdfJsPreview?.beforeImageBase64,
                             highlights = page.beforeTextHighlights,
                             highlightColor = WorkspaceRed,
@@ -1107,11 +1502,13 @@ private fun PageReviewCanvas(
                             zoom = zoom,
                             pan = pan,
                             onPanBy = onPanBy,
+                            focusedChange = focusedChange,
                             modifier = Modifier.weight(1f),
                         )
                         PageImagePanel(
-                            label = "After · PDF.js",
-                            pageNumber = page.pageNumber,
+                            label = filePaneLabel("After", afterUpload?.name, page.afterPageNumber),
+                            pageNumber = page.afterPageNumber,
+                            fallbackPageNumber = page.pageNumber,
                             imageBase64 = pdfJsPreview?.afterImageBase64,
                             highlights = page.afterTextHighlights,
                             highlightColor = WorkspaceGreen,
@@ -1119,67 +1516,12 @@ private fun PageReviewCanvas(
                             zoom = zoom,
                             pan = pan,
                             onPanBy = onPanBy,
+                            focusedChange = focusedChange,
                             modifier = Modifier.weight(1f),
                         )
                     }
 
                     else -> Unit
-                }
-            }
-        }
-        if (viewMode != ComparisonViewMode.PDF_JS) when {
-            isHighResolutionLoading -> Surface(
-                modifier = Modifier.align(Alignment.TopCenter).padding(8.dp),
-                color = Color.White.copy(alpha = 0.94f),
-                shape = RoundedCornerShape(6.dp),
-                shadowElevation = 1.dp,
-            ) {
-                Text(
-                    "Loading sharper preview…",
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = WorkspaceMuted,
-                )
-            }
-
-            highResolutionPage != null -> Surface(
-                modifier = Modifier.align(Alignment.TopCenter).padding(8.dp),
-                color = Color.White.copy(alpha = 0.94f),
-                shape = RoundedCornerShape(6.dp),
-                shadowElevation = 1.dp,
-            ) {
-                Text(
-                    "Sharper preview · ${highResolutionPage.dpi.toInt()} DPI",
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = WorkspaceMuted,
-                )
-            }
-
-            highResolutionErrorMessage != null -> Surface(
-                modifier = Modifier.align(Alignment.TopCenter).padding(8.dp),
-                color = Color.White.copy(alpha = 0.94f),
-                shape = RoundedCornerShape(6.dp),
-                shadowElevation = 1.dp,
-            ) {
-                Text(
-                    "Sharper preview unavailable; showing standard resolution.",
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = WorkspaceMuted,
-                )
-            }
-        }
-        if (page.visualChanged) {
-            page.differencePngBase64?.let { differenceImage ->
-                TextButton(
-                    onClick = { openWorkspaceDifferenceImage(differenceImage) },
-                    modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(8.dp)
-                        .handCursor(),
-                ) {
-                    Text("Open visual diff image", color = WorkspacePrimary)
                 }
             }
         }
@@ -1189,7 +1531,8 @@ private fun PageReviewCanvas(
 @Composable
 private fun PageImagePanel(
     label: String,
-    pageNumber: Int,
+    pageNumber: Int?,
+    fallbackPageNumber: Int,
     imageBase64: String?,
     highlights: List<PdfTextHighlight>,
     highlightColor: Color,
@@ -1197,12 +1540,24 @@ private fun PageImagePanel(
     zoom: Float,
     pan: Offset,
     onPanBy: (Offset) -> Unit,
+    focusedChange: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val bitmap = remember(imageBase64) { imageBase64?.let(::decodeWorkspacePng) }
     if (bitmap == null) {
         Box(modifier = modifier.fillMaxHeight(), contentAlignment = Alignment.Center) {
-            Text(if (imageBase64 == null) "$label page not present" else "Page preview unavailable", color = WorkspaceMuted)
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                val missingPage = pageNumber == null && imageBase64 == null
+                Text(
+                    when {
+                        !missingPage -> "Page preview unavailable"
+                        label.startsWith("Before") -> "Page added"
+                        else -> "Page removed"
+                    },
+                    color = WorkspaceMuted,
+                )
+                if (missingPage) Text("Not present in ${label.substringBefore(" ·")}", color = WorkspaceMuted)
+            }
         }
         return
     }
@@ -1215,7 +1570,7 @@ private fun PageImagePanel(
         val panelHeight = if (fitMode == PageFitMode.WIDTH) maxHeight else fitPageHeight
         PageSurface(
             label = label,
-            pageNumber = pageNumber,
+            pageNumber = pageNumber ?: fallbackPageNumber,
             beforeBitmap = bitmap,
             afterBitmap = null,
             beforeHighlights = highlights,
@@ -1229,6 +1584,7 @@ private fun PageImagePanel(
             pan = pan,
             afterOpacity = 0f,
             onPanBy = onPanBy,
+            focusedChange = focusedChange,
             modifier = Modifier
                 .align(Alignment.Center)
                 .width(panelWidth)
@@ -1240,12 +1596,15 @@ private fun PageImagePanel(
 @Composable
 private fun OverlayPagePanel(
     page: PdfPageComparison,
+    beforeName: String?,
+    afterName: String?,
     highResolutionPage: PdfHighResolutionPage?,
     fitMode: PageFitMode,
     zoom: Float,
     pan: Offset,
     afterOpacity: Float,
     onPanBy: (Offset) -> Unit,
+    focusedChange: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val beforeImageBase64 = highResolutionPage?.beforePngBase64 ?: page.beforePngBase64
@@ -1261,8 +1620,8 @@ private fun OverlayPagePanel(
         val panelWidth = if (fitMode == PageFitMode.WIDTH) maxWidth else fitPageWidth
         val panelHeight = if (fitMode == PageFitMode.WIDTH) maxHeight else fitPageHeight
         PageSurface(
-            label = "Before / After",
-            pageNumber = page.pageNumber,
+            label = "${filePaneLabel("Before", beforeName, page.beforePageNumber)} / ${filePaneLabel("After", afterName, page.afterPageNumber)}",
+            pageNumber = page.afterPageNumber ?: page.beforePageNumber ?: page.pageNumber,
             beforeBitmap = beforeBitmap,
             afterBitmap = afterBitmap,
             beforeHighlights = page.beforeTextHighlights,
@@ -1276,11 +1635,25 @@ private fun OverlayPagePanel(
             pan = pan,
             afterOpacity = afterOpacity,
             onPanBy = onPanBy,
+            focusedChange = focusedChange,
             modifier = Modifier
                 .align(Alignment.Center)
                 .width(panelWidth)
                 .height(panelHeight),
         )
+        val missingPageMessage = when {
+            beforeBitmap == null && page.beforePageNumber == null -> "Page added · not present in Before"
+            afterBitmap == null && page.afterPageNumber == null -> "Page removed · not present in After"
+            else -> null
+        }
+        if (missingPageMessage != null) Surface(
+            modifier = Modifier.align(Alignment.Center),
+            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+            shape = RoundedCornerShape(6.dp),
+            shadowElevation = 2.dp,
+        ) {
+            Text(missingPageMessage, modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp), color = WorkspaceText)
+        }
     }
 }
 
@@ -1301,14 +1674,30 @@ private fun PageSurface(
     pan: Offset,
     afterOpacity: Float,
     onPanBy: (Offset) -> Unit,
+    focusedChange: Boolean,
     modifier: Modifier = Modifier,
 ) {
+    val focusPulse = if (focusedChange) {
+        rememberInfiniteTransition(label = "change target pulse")
+            .animateFloat(
+                initialValue = 0.25f,
+                targetValue = 0.9f,
+                animationSpec = infiniteRepeatable(tween(550), RepeatMode.Reverse),
+                label = "change target pulse alpha",
+            ).value
+    } else {
+        0f
+    }
     val shape = RoundedCornerShape(3.dp)
     Box(
         modifier = modifier
             .shadow(2.dp, shape)
             .background(Color.White, shape)
-            .border(1.dp, WorkspaceBorder, shape)
+            .border(
+                if (focusedChange) 2.dp else 1.dp,
+                if (focusedChange) WorkspacePrimary.copy(alpha = focusPulse) else WorkspaceBorder,
+                shape,
+            )
             .clip(shape)
             .clipToBounds()
             .pagePanGestures(zoom, onPanBy),
@@ -1338,6 +1727,7 @@ private fun PageSurface(
                     canvasWidth = canvasWidth,
                     canvasHeight = canvasHeight,
                     fitMode = fitMode,
+                    focusedChange = focusedChange,
                 )
             }
             afterBitmap?.let { bitmap ->
@@ -1357,6 +1747,7 @@ private fun PageSurface(
                     canvasHeight = canvasHeight,
                     opacity = afterOpacity,
                     fitMode = fitMode,
+                    focusedChange = focusedChange,
                 )
             }
         }
@@ -1369,9 +1760,11 @@ private fun PageSurface(
         ) {
             Text(
                 label,
-                modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp),
+                modifier = Modifier.widthIn(max = 320.dp).padding(horizontal = 7.dp, vertical = 4.dp),
                 style = MaterialTheme.typography.labelSmall,
                 color = WorkspaceMuted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
         }
     }
@@ -1381,18 +1774,27 @@ private val PageFitMode.contentScale: ContentScale
     get() = if (this == PageFitMode.WIDTH) ContentScale.FillWidth else ContentScale.Fit
 
 @Composable
-private fun TextDiffReview(page: PdfPageComparison, modifier: Modifier = Modifier) {
+private fun TextDiffReview(
+    page: PdfPageComparison,
+    beforeName: String?,
+    afterName: String?,
+    modifier: Modifier = Modifier,
+) {
     BoxWithConstraints(modifier = modifier) {
         val stacked = maxWidth < 620.dp
+        val beforeLabel = filePaneLabel("Before", beforeName, page.beforePageNumber)
+        val afterLabel = filePaneLabel("After", afterName, page.afterPageNumber)
+        val beforeText = page.beforeText ?: if (page.changes.contains("Page added")) "Page added" else null
+        val afterText = page.afterText ?: if (page.changes.contains("Page removed")) "Page removed" else null
         if (stacked) {
             Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                TextDiffPane("Before", page.beforeText, Modifier.weight(1f))
-                TextDiffPane("After", page.afterText, Modifier.weight(1f))
+                TextDiffPane(beforeLabel, beforeText, Modifier.weight(1f))
+                TextDiffPane(afterLabel, afterText, Modifier.weight(1f))
             }
         } else {
             Row(modifier = Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                TextDiffPane("Before", page.beforeText, Modifier.weight(1f))
-                TextDiffPane("After", page.afterText, Modifier.weight(1f))
+                TextDiffPane(beforeLabel, beforeText, Modifier.weight(1f))
+                TextDiffPane(afterLabel, afterText, Modifier.weight(1f))
             }
         }
     }
@@ -1415,7 +1817,9 @@ private fun TextDiffPane(label: String, text: String?, modifier: Modifier = Modi
                 .background(Color(0xFFF8FAFC))
                 .padding(horizontal = 14.dp, vertical = 10.dp),
             style = MaterialTheme.typography.labelLarge,
-            color = WorkspaceMuted,
+            color = WorkspaceText,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
         )
         Text(
             text = text ?: "Page not present",
@@ -1466,8 +1870,20 @@ private fun TextHighlightCanvas(
     canvasHeight: Int,
     opacity: Float = 1f,
     fitMode: PageFitMode,
+    focusedChange: Boolean,
 ) {
     if (highlights.isEmpty()) return
+    val focusPulse = if (focusedChange) {
+        rememberInfiniteTransition(label = "text target pulse")
+            .animateFloat(
+                initialValue = 0.25f,
+                targetValue = 0.9f,
+                animationSpec = infiniteRepeatable(tween(550), RepeatMode.Reverse),
+                label = "text target pulse alpha",
+            ).value
+    } else {
+        0f
+    }
     Canvas(modifier = Modifier.fillMaxSize()) {
         val scale = if (fitMode == PageFitMode.WIDTH) {
             size.width / canvasWidth
@@ -1479,17 +1895,27 @@ private fun TextHighlightCanvas(
         val imageLeft = (size.width - displayedImageWidth) / 2f
         val imageTop = (size.height - displayedImageHeight) / 2f
         highlights.forEach { highlight ->
-            drawRect(
-                color = highlightColor.copy(alpha = 0.24f * opacity),
-                topLeft = Offset(
+            val topLeft = Offset(
                     x = imageLeft + highlight.x.toFloat() * displayedImageWidth,
                     y = imageTop + highlight.y.toFloat() * displayedImageHeight,
-                ),
-                size = Size(
+                )
+            val size = Size(
                     width = highlight.width.toFloat() * displayedImageWidth,
                     height = highlight.height.toFloat() * displayedImageHeight,
-                ),
+                )
+            drawRect(
+                color = highlightColor.copy(alpha = 0.24f * opacity),
+                topLeft = topLeft,
+                size = size,
             )
+            if (focusedChange) {
+                drawRect(
+                    color = WorkspacePrimary.copy(alpha = focusPulse),
+                    topLeft = topLeft,
+                    size = size,
+                    style = Stroke(width = 2.dp.toPx()),
+                )
+            }
         }
     }
 }

@@ -20,7 +20,7 @@ function pageAspectRatio(page, side, width, height) {
     return Number.isFinite(ratio) && ratio > 0 ? ratio : 0.70710678;
 }
 
-export function renderTextHighlights(highlights, side) {
+export function renderTextHighlights(highlights, side, pulse = false) {
     if (!Array.isArray(highlights) || (side !== "before" && side !== "after")) return "";
 
     return highlights.map((highlight) => {
@@ -39,7 +39,7 @@ export function renderTextHighlights(highlights, side) {
         if (clippedWidth <= 0 || clippedHeight <= 0) return "";
 
         const percent = (coordinate) => `${Number((coordinate * 100).toFixed(4))}%`;
-        return `<span class="text-highlight text-highlight--${side}" style="left:${percent(left)};top:${percent(top)};width:${percent(clippedWidth)};height:${percent(clippedHeight)}" aria-hidden="true"></span>`;
+        return `<span class="text-highlight text-highlight--${side}${pulse ? " text-highlight--focus" : ""}" style="left:${percent(left)};top:${percent(top)};width:${percent(clippedWidth)};height:${percent(clippedHeight)}" aria-hidden="true"></span>`;
     }).join("");
 }
 
@@ -51,6 +51,8 @@ export function renderPageSurface({
     page,
     width,
     height,
+    highlights,
+    pulse = false,
     className = "",
     opacity,
 }) {
@@ -63,5 +65,6 @@ export function renderPageSurface({
     const opacityStyle = opacity !== undefined && Number.isFinite(opacityValue)
         ? `opacity:${Math.min(1, Math.max(0, opacityValue))};`
         : "";
-    return `<div class="${surfaceClass}" style="--page-aspect:${ratio};${opacityStyle}"><img class="page-image" src="data:image/png;base64,${escapeHtml(base64)}" alt="${escapeHtml(alt)}">${renderTextHighlights(page?.[`${side}TextHighlights`], side)}</div>`;
+    const textHighlights = highlights ?? page?.[`${side}TextHighlights`];
+    return `<div class="${surfaceClass}" style="--page-aspect:${ratio};${opacityStyle}"><img class="page-image" src="data:image/png;base64,${escapeHtml(base64)}" alt="${escapeHtml(alt)}">${renderTextHighlights(textHighlights, side, pulse)}</div>`;
 }

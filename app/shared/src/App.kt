@@ -296,6 +296,25 @@ private fun ComparisonResults(
                             verticalArrangement = Arrangement.spacedBy(smallSpacing),
                         ) {
                             Text("Page ${page.pageNumber}", style = MaterialTheme.typography.titleMedium)
+                            page.changes.forEach { change ->
+                                val presentation = classifyPdfChange(change)
+                                val typeColor = when (presentation.type) {
+                                    PdfChangeType.REMOVED -> MaterialTheme.colorScheme.error
+                                    PdfChangeType.ADDED -> MaterialTheme.colorScheme.tertiary
+                                    PdfChangeType.MOVED -> MaterialTheme.colorScheme.primary
+                                    PdfChangeType.MODIFIED -> MaterialTheme.colorScheme.secondary
+                                }
+                                Column(verticalArrangement = Arrangement.spacedBy(smallSpacing)) {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(smallSpacing)) {
+                                        Text(presentation.type.label, color = typeColor)
+                                        Text(
+                                            if (presentation.highSignificance) "High significance" else "Wording",
+                                            color = if (presentation.highSignificance) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                    Text(change, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
                             if (page.beforeTextHighlights.isNotEmpty() || page.afterTextHighlights.isNotEmpty()) {
                                 Row(horizontalArrangement = Arrangement.spacedBy(smallSpacing)) {
                                     Text("Removed text", color = MaterialTheme.colorScheme.error)
@@ -386,11 +405,11 @@ private fun OverlayPageImages(
     val beforeBitmap = remember(page.beforePngBase64) { page.beforePngBase64?.let(::decodePng) }
     val afterBitmap = remember(page.afterPngBase64) { page.afterPngBase64?.let(::decodePng) }
     when {
-        page.beforePngBase64 == null -> Text("Before page not present")
+        page.beforePngBase64 == null -> Text("Page added · not present in Before")
         beforeBitmap == null -> Text("Before page preview unavailable")
     }
     when {
-        page.afterPngBase64 == null -> Text("After page not present")
+        page.afterPngBase64 == null -> Text("Page removed · not present in After")
         afterBitmap == null -> Text("After page preview unavailable")
     }
 
@@ -416,8 +435,8 @@ private fun OverlayPageImages(
         ) {
             OverlayImageLayer(
                 bitmap = beforeBitmap,
-                pageNumber = page.pageNumber,
-                label = "Before",
+                pageNumber = page.beforePageNumber ?: page.pageNumber,
+                label = page.beforePageNumber?.let { "Before · PDF page $it" } ?: "Before",
                 opacity = 1f,
                 highlights = page.beforeTextHighlights,
                 highlightColor = colors.error,
@@ -426,8 +445,8 @@ private fun OverlayPageImages(
             )
             OverlayImageLayer(
                 bitmap = afterBitmap,
-                pageNumber = page.pageNumber,
-                label = "After",
+                pageNumber = page.afterPageNumber ?: page.pageNumber,
+                label = page.afterPageNumber?.let { "After · PDF page $it" } ?: "After",
                 opacity = afterOpacity,
                 highlights = page.afterTextHighlights,
                 highlightColor = colors.tertiary,
@@ -482,8 +501,9 @@ private fun SideBySidePageImages(
         val pageWidth = if (isNarrow) maxWidth else (maxWidth - spacing) / 2
         val pagePanels: @Composable () -> Unit = {
             PageImagePanel(
-                label = "Before",
-                pageNumber = page.pageNumber,
+                label = page.beforePageNumber?.let { "Before · PDF page $it" } ?: "Before",
+                pageNumber = page.beforePageNumber,
+                fallbackPageNumber = page.pageNumber,
                 imageBase64 = page.beforePngBase64,
                 width = pageWidth,
                 spacing = spacing,
@@ -494,8 +514,9 @@ private fun SideBySidePageImages(
                 highlightColor = colors.error,
             )
             PageImagePanel(
-                label = "After",
-                pageNumber = page.pageNumber,
+                label = page.afterPageNumber?.let { "After · PDF page $it" } ?: "After",
+                pageNumber = page.afterPageNumber,
+                fallbackPageNumber = page.pageNumber,
                 imageBase64 = page.afterPngBase64,
                 width = pageWidth,
                 spacing = spacing,
@@ -521,7 +542,8 @@ private fun SideBySidePageImages(
 @Composable
 private fun PageImagePanel(
     label: String,
-    pageNumber: Int,
+    pageNumber: Int?,
+    fallbackPageNumber: Int,
     imageBase64: String?,
     width: Dp,
     spacing: Dp,
@@ -537,7 +559,13 @@ private fun PageImagePanel(
     ) {
         Text(label, style = MaterialTheme.typography.titleSmall)
         if (imageBase64 == null) {
-            Text("Page not present")
+            Text(
+                when {
+                    pageNumber != null -> "Page not present"
+                    label.startsWith("Before") -> "Page added · not present in Before"
+                    else -> "Page removed · not present in After"
+                },
+            )
         } else {
             val bitmap = remember(imageBase64) { decodePng(imageBase64) }
             if (bitmap == null) {
@@ -558,7 +586,7 @@ private fun PageImagePanel(
                     }) {
                         Image(
                             bitmap = bitmap,
-                            contentDescription = "$label PDF page $pageNumber",
+                            contentDescription = "$label PDF page ${pageNumber ?: fallbackPageNumber}",
                             modifier = Modifier.fillMaxSize(),
                             contentScale = ContentScale.Fit,
                         )

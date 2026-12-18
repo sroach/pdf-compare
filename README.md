@@ -84,11 +84,12 @@ curl -X POST http://localhost:8091/compare \
   -F "after=@server/test/resources/sample-pdfs/text-changed.pdf"
 ```
 
-The JSON response reports text equality after whitespace normalization, visual equality, per-page text changes,
-pixel-difference percentages, and a Base64-encoded PNG difference image (`differencePngBase64`). Changed pixels retain
-the underlying page content with a translucent red tint; matching pixels retain their original appearance. A pixel counts
-as changed when any RGB channel differs by more than 16. Each upload is limited to 10 MiB; PDFs are limited to 30 pages
-and 2048-point page dimensions. Example PDFs and comparison scenarios are in
+The JSON response reports text equality after whitespace normalization, visual equality, per-page text changes and
+concise semantic `changes` summaries, pixel-difference percentages, and a Base64-encoded PNG difference image
+(`differencePngBase64`). Changed pixels retain the underlying page content with a translucent red tint; matching pixels
+retain their original appearance. A pixel counts as changed when any RGB channel differs by more than 16, while a page is
+marked visually changed only when at least 0.001% of its pixels differ. Each upload is limited to 10 MiB; PDFs are limited
+to 30 pages and 2048-point page dimensions. Example PDFs and comparison scenarios are in
 [`server/test/resources/sample-pdfs`](./server/test/resources/sample-pdfs/README.md).
 
 The `POST /render-page` endpoint accepts the same `before` and `after` multipart PDF fields plus a `pageNumber` field.

@@ -26,6 +26,19 @@ test("given changed words on the after page when rendering highlights then it us
     assert.match(markup, /left:25%;top:50%;width:20%;height:10%/);
 });
 
+test("given a selected change when rendering a page then its target rectangle pulses", () => {
+    const markup = renderPageSurface({
+        base64: "cG5n",
+        label: "Before",
+        side: "before",
+        page: { beforeWidth: 100, beforeHeight: 200 },
+        highlights: [{ x: 0.1, y: 0.2, width: 0.3, height: 0.05 }],
+        pulse: true,
+    });
+
+    assert.match(markup, /text-highlight--before text-highlight--focus/);
+});
+
 test("given invalid and out-of-page rectangles when rendering highlights then it skips or clips them", () => {
     const markup = renderTextHighlights([
         { x: 1, y: 0, width: 0.1, height: 0.1 },
