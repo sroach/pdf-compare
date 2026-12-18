@@ -145,8 +145,26 @@ internal data class PdfHighResolutionPage(
 
 internal data class PdfTextHighlight(val x: Double, val y: Double, val width: Double, val height: Double)
 
+internal data class PdfComparisonProgress(
+    val uploadedBytes: Long? = null,
+    val totalBytes: Long? = null,
+    val serverProcessing: Boolean = false,
+) {
+    val percent: Int?
+        get() = if (serverProcessing || uploadedBytes == null || totalBytes == null || totalBytes <= 0) {
+            null
+        } else {
+            (uploadedBytes.toDouble() / totalBytes * 100).toInt().coerceIn(0, 100)
+        }
+}
+
 internal interface PdfComparisonRepository {
-    suspend fun compare(before: PdfUpload, after: PdfUpload, serverUrl: String): PdfComparison
+    suspend fun compare(
+        before: PdfUpload,
+        after: PdfUpload,
+        serverUrl: String,
+        onProgress: (PdfComparisonProgress) -> Unit = {},
+    ): PdfComparison
     suspend fun renderPage(
         before: PdfUpload,
         after: PdfUpload,
@@ -156,8 +174,12 @@ internal interface PdfComparisonRepository {
 }
 
 internal class ComparePdfsUseCase(private val repository: PdfComparisonRepository) {
-    suspend operator fun invoke(before: PdfUpload, after: PdfUpload, serverUrl: String): PdfComparison =
-        repository.compare(before, after, serverUrl)
+    suspend operator fun invoke(
+        before: PdfUpload,
+        after: PdfUpload,
+        serverUrl: String,
+        onProgress: (PdfComparisonProgress) -> Unit = {},
+    ): PdfComparison = repository.compare(before, after, serverUrl, onProgress)
 }
 
 internal class RenderPdfPageUseCase(private val repository: PdfComparisonRepository) {

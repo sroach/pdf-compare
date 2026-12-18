@@ -50,8 +50,40 @@ async function postMultipart(url, fields, fetchImpl) {
     return body;
 }
 
-export async function comparePdfs(before, after, compareUrl, fetchImpl = fetch) {
-    const body = await postMultipart(compareUrl, { before, after }, fetchImpl);
+function postMultipartWithProgress(url, fields, onProgress, requestFactory) {
+    const formData = new FormData();
+    for (const [name, value] of Object.entries(fields)) {
+        formData.append(name, value);
+    }
+
+    return new Promise((resolve, reject) => {
+        const request = requestFactory();
+        request.open("POST", url);
+        request.upload.onprogress = (event) => {
+            if (event.lengthComputable && event.total > 0) {
+                onProgress({ phase: "uploading", percent: Math.min(100, Math.round(event.loaded / event.total * 100)) });
+            }
+        };
+        request.upload.onload = () => onProgress({ phase: "processing", percent: null });
+        request.onload = () => {
+            const body = request.responseText;
+            if (request.status >= 200 && request.status < 300) {
+                resolve(body);
+            } else {
+                reject(new Error(readServerError(body) || `Request failed with HTTP ${request.status}`));
+            }
+        };
+        request.onerror = () => reject(new Error("Could not reach the comparison server. Check the URL and server CORS configuration."));
+        request.onabort = () => reject(new Error("The comparison request was aborted"));
+        request.send(formData);
+    });
+}
+
+export async function comparePdfs(before, after, compareUrl, {
+    onProgress = () => {},
+    requestFactory = () => new XMLHttpRequest(),
+} = {}) {
+    const body = await postMultipartWithProgress(compareUrl, { before, after }, onProgress, requestFactory);
     return parseComparisonResponse(body);
 }
 

@@ -19,6 +19,7 @@ internal data class PdfComparisonUiState(
     val before: PdfUpload? = null,
     val after: PdfUpload? = null,
     val isComparing: Boolean = false,
+    val comparisonProgress: PdfComparisonProgress? = null,
     val errorMessage: String? = null,
     val result: PdfComparison? = null,
     val highResolutionPages: Map<Int, PdfHighResolutionPage> = emptyMap(),
@@ -46,6 +47,7 @@ internal class PdfComparisonViewModel(
         _state.update {
             it.copy(
                 before = file,
+                comparisonProgress = null,
                 errorMessage = null,
                 result = null,
                 highResolutionPages = emptyMap(),
@@ -61,6 +63,7 @@ internal class PdfComparisonViewModel(
         _state.update {
             it.copy(
                 after = file,
+                comparisonProgress = null,
                 errorMessage = null,
                 result = null,
                 highResolutionPages = emptyMap(),
@@ -134,6 +137,7 @@ internal class PdfComparisonViewModel(
         _state.update {
             it.copy(
                 isComparing = true,
+                comparisonProgress = PdfComparisonProgress(),
                 errorMessage = null,
                 result = null,
                 highResolutionPages = emptyMap(),
@@ -144,14 +148,19 @@ internal class PdfComparisonViewModel(
         }
         viewModelScope.launch {
             try {
-                val result = comparePdfs(before, after, serverUrl)
-                _state.update { it.copy(isComparing = false, result = result) }
+                val result = comparePdfs(before, after, serverUrl) { progress ->
+                    _state.update { state ->
+                        if (state.isComparing) state.copy(comparisonProgress = progress) else state
+                    }
+                }
+                _state.update { it.copy(isComparing = false, comparisonProgress = null, result = result) }
             } catch (exception: CancellationException) {
                 throw exception
             } catch (exception: Exception) {
                 _state.update {
                     it.copy(
                         isComparing = false,
+                        comparisonProgress = null,
                         errorMessage = exception.message ?: "Unable to compare the PDFs",
                     )
                 }

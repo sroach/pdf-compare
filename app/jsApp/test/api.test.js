@@ -16,6 +16,31 @@ const comparisonResponse = {
     pages: [{ pageNumber: 1, textChanged: true, visualChanged: false }],
 };
 
+function mockRequestFactory({ status = 200, responseText = JSON.stringify(comparisonResponse) } = {}) {
+    let request;
+    class MockRequest {
+        constructor() {
+            this.upload = {};
+            request = this;
+        }
+
+        open(method, url) {
+            this.method = method;
+            this.url = url;
+        }
+
+        send(body) {
+            this.body = body;
+            this.upload.onprogress?.({ lengthComputable: true, loaded: 50, total: 100 });
+            this.upload.onload?.();
+            this.status = status;
+            this.responseText = responseText;
+            this.onload();
+        }
+    }
+    return { requestFactory: () => new MockRequest(), getRequest: () => request };
+}
+
 test("given a valid compare path when resolving the render endpoint then it replaces the compare suffix", () => {
     assert.equal(getRenderPageUrl("https://example.test/api/compare/"), "https://example.test/api/render-page");
 });
@@ -37,19 +62,24 @@ test("given an API error JSON when reading the error then it returns the server 
     assert.equal(readServerError("not json"), null);
 });
 
-test("given two PDFs when comparing then it posts both files as multipart data", async () => {
-    let request;
-    const result = await comparePdfs("before.pdf", "after.pdf", "/compare", async (url, options) => {
-        request = { url, options };
-        return new Response(JSON.stringify(comparisonResponse), { status: 200 });
+test("given two PDFs when comparing then it reports upload and processing states", async () => {
+    const { requestFactory, getRequest } = mockRequestFactory();
+    const progress = [];
+    const result = await comparePdfs("before.pdf", "after.pdf", "/compare", {
+        requestFactory,
+        onProgress: (state) => progress.push(state),
     });
+    const request = getRequest();
 
     assert.deepEqual(result, comparisonResponse);
     assert.equal(request.url, "/compare");
-    assert.equal(request.options.method, "POST");
-    assert.equal(request.options.body.get("before"), "before.pdf");
-    assert.equal(request.options.body.get("after"), "after.pdf");
-    assert.equal(request.options.headers, undefined);
+    assert.equal(request.method, "POST");
+    assert.equal(request.body.get("before"), "before.pdf");
+    assert.equal(request.body.get("after"), "after.pdf");
+    assert.deepEqual(progress, [
+        { phase: "uploading", percent: 50 },
+        { phase: "processing", percent: null },
+    ]);
 });
 
 test("given a render request when posting then it includes both PDFs and the page number", async () => {
@@ -66,9 +96,12 @@ test("given a render request when posting then it includes both PDFs and the pag
 });
 
 test("given a failed comparison response when comparing then it reports the server error", async () => {
+    const { requestFactory } = mockRequestFactory({
+        status: 400,
+        responseText: '{"error":"Unsupported PDF"}',
+    });
     await assert.rejects(
-        comparePdfs("before.pdf", "after.pdf", "/compare", async () =>
-            new Response('{"error":"Unsupported PDF"}', { status: 400 })),
+        comparePdfs("before.pdf", "after.pdf", "/compare", { requestFactory }),
         /Unsupported PDF/,
     );
 });

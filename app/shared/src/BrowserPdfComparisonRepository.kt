@@ -16,7 +16,13 @@ import kotlin.js.ExperimentalWasmJsInterop
 
 internal class BrowserPdfComparisonRepository : PdfComparisonRepository {
 
-    override suspend fun compare(before: PdfUpload, after: PdfUpload, serverUrl: String): PdfComparison =
+    @OptIn(ExperimentalWasmJsInterop::class)
+    override suspend fun compare(
+        before: PdfUpload,
+        after: PdfUpload,
+        serverUrl: String,
+        onProgress: (PdfComparisonProgress) -> Unit,
+    ): PdfComparison =
         suspendCancellableCoroutine { continuation ->
             val request = XMLHttpRequest()
             val formData = FormData()
@@ -24,6 +30,19 @@ internal class BrowserPdfComparisonRepository : PdfComparisonRepository {
             formData.append("after", after.file, after.name)
 
             request.open("POST", serverUrl)
+            request.upload.onprogress = { event ->
+                if (continuation.isActive && event.lengthComputable) {
+                    onProgress(
+                        PdfComparisonProgress(
+                            event.loaded.toString().toDouble().toLong(),
+                            event.total.toString().toDouble().toLong(),
+                        ),
+                    )
+                }
+            }
+            request.upload.onload = {
+                if (continuation.isActive) onProgress(PdfComparisonProgress(serverProcessing = true))
+            }
             request.onload = {
                 if (continuation.isActive) {
                     val status = request.status.toInt()

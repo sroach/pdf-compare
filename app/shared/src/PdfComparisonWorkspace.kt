@@ -317,6 +317,23 @@ private fun SetupWorkspace(
                 )
             }
 
+            val selectedCount = listOfNotNull(state.before, state.after).size
+            val (selectionHeading, selectionMessage) = when (selectedCount) {
+                0 -> "No PDFs selected" to "Choose a Before and an After PDF to begin comparing."
+                1 -> "One PDF selected" to "Choose the missing PDF to enable comparison."
+                else -> "Both PDFs are ready" to "Start the comparison whenever you’re ready."
+            }
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                shape = RoundedCornerShape(8.dp),
+            ) {
+                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text(selectionHeading, style = MaterialTheme.typography.titleSmall)
+                    Text(selectionMessage, style = MaterialTheme.typography.bodySmall, color = WorkspaceMuted)
+                }
+            }
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.Center,
@@ -341,10 +358,38 @@ private fun SetupWorkspace(
                 }
             }
 
-            if (state.isComparing) {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Comparing PDFs…", style = MaterialTheme.typography.bodyMedium, color = WorkspaceMuted)
-                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = WorkspacePrimary)
+            state.comparisonProgress?.let { progress ->
+                val percentage = progress.percent
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    val message = when {
+                        progress.serverProcessing -> "Upload complete · comparing PDFs on the server…"
+                        progress.percent != null -> "Uploading both PDFs · ${progress.percent}%"
+                        else -> "Preparing PDFs for upload…"
+                    }
+                    Text(
+                        message,
+                        modifier = Modifier.semantics { contentDescription = message },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = WorkspaceMuted,
+                    )
+                    if (percentage == null) {
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = WorkspacePrimary)
+                    } else {
+                        LinearProgressIndicator(
+                            progress = { percentage / 100f },
+                            modifier = Modifier.fillMaxWidth(),
+                            color = WorkspacePrimary,
+                        )
+                    }
+                    Text(
+                        "Large PDFs can take a few minutes to upload and compare. Keep this page open.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = WorkspaceMuted,
+                    )
                 }
             }
 

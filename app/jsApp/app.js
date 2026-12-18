@@ -14,6 +14,7 @@ const state = {
     serverUrl: readServerUrl(),
     error: "",
     isComparing: false,
+    comparisonProgress: null,
     editingFiles: false,
     settingsOpen: false,
     mode: "side-by-side",
@@ -65,6 +66,27 @@ function formatFileSize(bytes) {
     return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+function comparisonProgressMessage(progress) {
+    if (progress?.phase === "processing") return "Upload complete · comparing PDFs on the server…";
+    if (Number.isFinite(progress?.percent)) return `Uploading both PDFs · ${progress.percent}%`;
+    return "Preparing PDFs for upload…";
+}
+
+function updateComparisonProgress(progress) {
+    state.comparisonProgress = progress;
+    const status = root.querySelector("[data-comparison-progress]");
+    if (!status) return;
+    status.querySelector("[data-comparison-progress-message]").textContent = comparisonProgressMessage(progress);
+    const bar = status.querySelector("progress");
+    if (progress.phase === "uploading" && Number.isFinite(progress.percent)) {
+        bar.value = progress.percent;
+        bar.setAttribute("aria-valuetext", `${progress.percent}% uploaded`);
+    } else {
+        bar.removeAttribute("value");
+        bar.removeAttribute("aria-valuetext");
+    }
+}
+
 function currentPage() {
     return state.result?.pages[state.selectedPageIndex] ?? null;
 }
@@ -113,6 +135,12 @@ function renderSetup() {
     const backButton = state.result
         ? `<button class="button secondary" data-action="back-to-results">Back to results</button>`
         : "";
+    const selectedCount = Number(Boolean(state.before)) + Number(Boolean(state.after));
+    const selectionHeading = selectedCount === 0 ? "No PDFs selected"
+        : selectedCount === 1 ? "One PDF selected" : "Both PDFs are ready";
+    const selectionMessage = selectedCount === 0 ? "Choose a Before and an After PDF to begin. You can also drop files into either panel."
+        : selectedCount === 1 ? `Choose the ${state.before ? "After" : "Before"} PDF to enable comparison.`
+            : "Start the comparison when you’re ready.";
     root.innerHTML = `<header class="topbar">
         <a class="brand" href="./" aria-label="PDF Compare home"><span class="brand-mark">PDF</span><span><strong>Compare</strong><small>Document review</small></span></a>
         <div class="topbar-actions">${backButton}<button class="button quiet settings-button" data-action="open-settings" title="Comparison settings" aria-label="Comparison settings">⚙ <span>Advanced settings</span></button></div>
@@ -123,12 +151,17 @@ function renderSetup() {
             <h1 id="setup-title">Choose documents</h1>
             <p class="lead">Add the original and revised PDFs to compare text and page appearance.</p>
             <div class="upload-grid">${fileCard("Before PDF", "before", state.before)}${fileCard("After PDF", "after", state.after)}</div>
+            <div class="selection-status" role="status" aria-live="polite"><strong>${selectionHeading}</strong><span>${selectionMessage}</span></div>
             <div class="setup-actions">
                 <button class="button primary compare-button" data-action="compare" ${!state.before || !state.after || state.isComparing ? "disabled" : ""}>
                     ${state.isComparing ? "Comparing PDFs…" : "Compare PDFs"}
                 </button>
             </div>
-            ${state.isComparing ? `<div class="progress-block" role="status"><span>Comparing PDFs…</span><div class="progress-track"><span></span></div></div>` : ""}
+            ${state.isComparing ? `<div class="progress-block" data-comparison-progress role="status" aria-live="polite" aria-atomic="true">
+                <span data-comparison-progress-message>${comparisonProgressMessage(state.comparisonProgress)}</span>
+                <progress class="comparison-progress" max="100" aria-label="PDF upload progress"></progress>
+                <small>Large PDFs can take a few minutes to upload and compare. Keep this page open.</small>
+            </div>` : ""}
             ${state.error ? `<div class="alert error" role="alert">${escapeHtml(state.error)}</div>` : ""}
             <p class="privacy-note">Your PDFs are sent to the configured comparison server for processing.</p>
         </section>
@@ -406,6 +439,7 @@ function chooseFile(side, file) {
     invalidatePageRenders();
     state[side] = file;
     state.error = "";
+    state.comparisonProgress = null;
     state.result = null;
     state.editingFiles = false;
     state.highResolutionPages.clear();
@@ -423,6 +457,7 @@ async function compare() {
     }
     invalidatePageRenders();
     state.isComparing = true;
+    state.comparisonProgress = { phase: "uploading", percent: null };
     state.error = "";
     state.result = null;
     state.editingFiles = false;
@@ -430,7 +465,9 @@ async function compare() {
     state.pdfJsPages.clear();
     render();
     try {
-        state.result = await comparePdfs(state.before, state.after, serverUrl);
+        state.result = await comparePdfs(state.before, state.after, serverUrl, {
+            onProgress: updateComparisonProgress,
+        });
         state.selectedPageIndex = 0;
         state.selectedChangeKey = null;
         state.mode = "side-by-side";
@@ -441,6 +478,7 @@ async function compare() {
         state.error = error instanceof Error ? error.message : "Unable to compare the PDFs.";
     } finally {
         state.isComparing = false;
+        state.comparisonProgress = null;
         render();
     }
 }
