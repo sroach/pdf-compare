@@ -114,7 +114,7 @@ jobs:
         run: |
           mkdir -p standalone-package/web
           cp build/tasks/_server_executableJarJvm/server-jvm-executable.jar standalone-package/server.jar
-          cp app/jsApp/index.html app/jsApp/app.js app/jsApp/api.js app/jsApp/highlights.js app/jsApp/styles.css standalone-package/web/
+          cp app/jsApp/index.html app/jsApp/app.js app/jsApp/api.js app/jsApp/highlights.js app/jsApp/report.js app/jsApp/styles.css standalone-package/web/
           cp deploy/standalone-nginx.conf standalone-package/nginx.conf
           cp deploy/standalone-deployment.md standalone-package/README.md
           cp deploy/standalone.service standalone-package/pdf-compare.service
@@ -122,7 +122,7 @@ jobs:
       - name: Assemble web deployment package
         run: |
           mkdir -p web-package/web
-          cp app/jsApp/index.html app/jsApp/app.js app/jsApp/api.js app/jsApp/highlights.js app/jsApp/styles.css web-package/web/
+          cp app/jsApp/index.html app/jsApp/app.js app/jsApp/api.js app/jsApp/highlights.js app/jsApp/report.js app/jsApp/styles.css web-package/web/
           cp deploy/standalone-nginx.conf web-package/nginx.conf
           cp deploy/web-deployment.md web-package/README.md
           tar -czf "pdf-compare-${GITHUB_REF_NAME}-web.tar.gz" -C web-package .

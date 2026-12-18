@@ -1,10 +1,9 @@
 # PDF Compare
 
-Compare PDF text and page appearance in a browser, with PDF processing performed by a Kotlin/JVM Ktor server. The standalone
-browser app is plain JavaScript and static assets; it requires no Kotlin/Wasm runtime or frontend build step.
+Compare PDF text and page appearance in a browser, with PDF processing performed by a Kotlin/JVM Ktor server. The web
+interface is plain JavaScript and static assets; it requires no Kotlin/Wasm runtime or frontend build step.
 
-- [/app/jsApp](./app/jsApp) contains the standalone JavaScript frontend, served directly as static files.
-- [/app/shared](./app/shared) and [/app/webApp](./app/webApp) contain the existing Kotlin/Compose WebAssembly implementation.
+- [/app/jsApp](./app/jsApp) contains the JavaScript frontend, served directly as static files.
 - [/core](./core) holds the code shared across the project.
 - [/server](./server) contains the Ktor server application.
 
@@ -97,7 +96,7 @@ The browser uses it to fetch higher-resolution page images on demand in non-PDF.
 
 ## Testing
 
-Run the Kotlin tests with `./kotlin test`, or `./kotlin test -m <module>` for a single module. Run the frontend API tests with `npm test --prefix app/jsApp` (Node.js 22+).
+Run the Kotlin project checks with `./kotlin test`, or `./kotlin test -m <module>` for a single module. Run the frontend tests with `npm test --prefix app/jsApp` (Node.js 22+).
 
 ## License
 

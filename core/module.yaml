@@ -1,6 +1,6 @@
 product:
   type: kmp/lib
-  platforms: [wasmJs, jvm]
+  platforms: [jvm]
 
 settings:
   jvm:

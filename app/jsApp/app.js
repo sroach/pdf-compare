@@ -1,6 +1,7 @@
 import { comparePdfs, DEFAULT_COMPARE_URL, renderPage } from "./api.js";
 import { getChangeItems, getChangePresentation, getPageChangeCount, getPageChangeDensity } from "./change-list.js";
 import { renderPageSurface } from "./highlights.js";
+import { getReportRows, getReportSummary } from "./report.js";
 
 const PDFJS_VERSION = "6.5.438";
 const PDFJS_BASE_URL = `https://cdn.jsdelivr.net/npm/pdfjs-dist@${PDFJS_VERSION}/build`;
@@ -17,6 +18,9 @@ const state = {
     comparisonProgress: null,
     editingFiles: false,
     settingsOpen: false,
+    exportOpen: false,
+    printingReport: false,
+    copyStatus: "",
     mode: "side-by-side",
     selectedPageIndex: 0,
     selectedChangeKey: null,
@@ -307,6 +311,12 @@ function renderResults() {
     const visualChanges = pages.filter((page) => page.visualChanged).length;
     const changeCount = getPageChangeCount(pages);
     const changeItems = getChangeItems(pages, state.changeFilter, state.ignoreFormattingWhitespace);
+    const reportRows = getReportRows(pages);
+    const reportSummary = getReportSummary(
+        pages,
+        state.before?.name || "Before PDF",
+        state.after?.name || "After PDF",
+    );
     const selectedChangePosition = changeItems.findIndex((item) => item.key === state.selectedChangeKey);
     const page = currentPage();
     const highResolution = page && state.highResolutionPages.get(page.pageNumber);
@@ -321,7 +331,7 @@ function renderResults() {
     root.innerHTML = `<header class="topbar result-topbar">
         <a class="brand" href="./" aria-label="PDF Compare home"><span class="brand-mark">PDF</span><span><strong>Compare</strong><small>Document review</small></span></a>
         <div class="file-summary"><span><small>BEFORE</small><strong title="${escapeHtml(state.before?.name || "Before PDF")}">${escapeHtml(state.before?.name || "Before PDF")}</strong></span><span class="file-separator">→</span><span><small>AFTER</small><strong title="${escapeHtml(state.after?.name || "After PDF")}">${escapeHtml(state.after?.name || "After PDF")}</strong></span></div>
-        <div class="topbar-actions"><button class="button secondary" data-action="change-files">Change files</button><button class="button quiet settings-button" data-action="open-settings" title="Comparison settings" aria-label="Comparison settings">⚙</button></div>
+        <div class="topbar-actions"><button class="button secondary" data-action="open-export">Export report</button><button class="button secondary" data-action="change-files">Change files</button><button class="button quiet settings-button" data-action="open-settings" title="Comparison settings" aria-label="Comparison settings">⚙</button></div>
     </header>
     <main class="results-main ${state.sidebarCollapsed ? "sidebar-collapsed" : ""}">
         <aside class="sidebar ${state.sidebarCollapsed ? "collapsed" : ""}">
@@ -379,7 +389,7 @@ function renderResults() {
                 ${pageContent}
             </div>
         </section>
-    </main>${settingsDialog()}`;
+    </main>${settingsDialog()}${state.exportOpen ? exportDialog(reportRows, reportSummary) : ""}${printableReport(reportRows, reportSummary)}`;
     if (state.pendingChangeFocusKey) {
         const target = changeItems.find((item) => item.key === state.pendingChangeFocusKey);
         const targetPage = target && pages[target.pageIndex];
@@ -404,6 +414,93 @@ function renderResults() {
     applyViewerTransform();
     if (page && state.mode === "pdf-js") void loadPdfJsPage(page);
     else if (page && state.mode !== "text-diff") void loadHighResolutionPage(page);
+}
+
+function reportRowsMarkup(reportRows) {
+    return reportRows.map((row) => `<tr>
+        <td>${escapeHtml(row.pageNumber)}</td>
+        <td><span class="report-badge report-badge--${row.type.toLowerCase()}">${escapeHtml(row.type)}</span></td>
+        <td>${escapeHtml(row.item)}</td>
+        <td>${escapeHtml(row.before)}</td>
+        <td>${escapeHtml(row.after)}</td>
+        <td><span class="report-risk report-risk--${row.risk.toLowerCase()}">${escapeHtml(row.risk)}</span></td>
+    </tr>`).join("");
+}
+
+function exportDialog(reportRows, reportSummary) {
+    const beforeName = state.before?.name || "Before PDF";
+    const afterName = state.after?.name || "After PDF";
+    const highRiskCount = reportRows.filter((row) => row.risk === "High").length;
+    return `<div class="dialog-backdrop export-backdrop" data-action="dismiss-export">
+        <section class="export-dialog" role="dialog" aria-modal="true" aria-labelledby="export-title">
+            <header class="export-header">
+                <div><h2 id="export-title">Export report</h2><p title="${escapeHtml(beforeName)} → ${escapeHtml(afterName)}">${escapeHtml(beforeName)} <span aria-hidden="true">→</span> ${escapeHtml(afterName)}</p></div>
+                <button class="icon-button" data-action="close-export" aria-label="Close export report">×</button>
+            </header>
+            <div class="export-content">
+                <section class="export-format"><h3>Format</h3><div class="format-card"><strong aria-hidden="true">▤</strong><span><b>PDF</b><small>For sharing and sign-off</small></span><span class="format-selected">Selected</span></div></section>
+                <p class="export-includes">Includes all text, number, visual, added, removed, and moved changes.</p>
+                <div class="report-preview-heading"><strong>Preview · ${reportRows.length} ${reportRows.length === 1 ? "change" : "changes"}</strong><span>${highRiskCount} high risk</span></div>
+                <div class="report-table-wrap"><table class="report-table"><thead><tr><th>Page</th><th>Type</th><th>Item</th><th>Before</th><th>After</th><th>Risk</th></tr></thead>
+                    <tbody>${reportRows.length ? reportRowsMarkup(reportRows) : `<tr><td class="report-empty" colspan="6">No changes found.</td></tr>`}</tbody></table></div>
+                <section class="report-summary"><div class="report-summary-heading"><h3>Change summary</h3><button class="button secondary" data-action="copy-summary">Copy summary</button></div>
+                    <pre>${escapeHtml(reportSummary)}</pre>${state.copyStatus ? `<p class="copy-status" role="status">${escapeHtml(state.copyStatus)}</p>` : ""}</section>
+            </div>
+            <footer class="export-footer"><span>PDF report · ${reportRows.length} changes</span><div><button class="button secondary" data-action="close-export">Cancel</button><button class="button primary" data-action="export-pdf">↓ Export as PDF</button></div></footer>
+        </section>
+    </div>`;
+}
+
+function printableReport(reportRows, reportSummary) {
+    const beforeName = state.before?.name || "Before PDF";
+    const afterName = state.after?.name || "After PDF";
+    return `<article class="print-report ${state.printingReport ? "print-report--active" : ""}" aria-label="PDF comparison report">
+        <header><span>PDF COMPARE · CHANGE REPORT</span><h1>Comparison report</h1><p>${escapeHtml(beforeName)} <span aria-hidden="true">→</span> ${escapeHtml(afterName)}</p>
+            <div class="print-report-meta"><span>${reportRows.length} ${reportRows.length === 1 ? "change" : "changes"}</span><span>${reportRows.filter((row) => row.risk === "High").length} high risk</span></div></header>
+        <section><h2>Change summary</h2><pre>${escapeHtml(reportSummary)}</pre></section>
+        <section><h2>All changes</h2><div class="report-table-wrap"><table class="report-table"><thead><tr><th>Page</th><th>Type</th><th>Item</th><th>Before</th><th>After</th><th>Risk</th></tr></thead>
+            <tbody>${reportRows.length ? reportRowsMarkup(reportRows) : `<tr><td class="report-empty" colspan="6">No changes found.</td></tr>`}</tbody></table></div></section>
+    </article>`;
+}
+
+async function copyChangeSummary() {
+    const pages = state.result?.pages ?? [];
+    const summary = getReportSummary(pages, state.before?.name || "Before PDF", state.after?.name || "After PDF");
+    try {
+        if (navigator.clipboard?.writeText) {
+            await navigator.clipboard.writeText(summary);
+        } else {
+            const textArea = document.createElement("textarea");
+            textArea.value = summary;
+            textArea.setAttribute("readonly", "");
+            textArea.style.position = "fixed";
+            textArea.style.opacity = "0";
+            document.body.append(textArea);
+            textArea.select();
+            const copied = document.execCommand("copy");
+            textArea.remove();
+            if (!copied) throw new Error("Clipboard access is unavailable.");
+        }
+        state.copyStatus = "Summary copied to clipboard.";
+    } catch {
+        state.copyStatus = "Could not copy the summary. Check clipboard permissions and try again.";
+    }
+    render();
+}
+
+function exportReportAsPdf() {
+    state.printingReport = true;
+    const originalTitle = document.title;
+    document.title = `${(state.before?.name || "before").replace(/\.pdf$/i, "")}_comparison`;
+    render();
+    const restore = () => {
+        window.removeEventListener("afterprint", restore);
+        state.printingReport = false;
+        document.title = originalTitle;
+        render();
+    };
+    window.addEventListener("afterprint", restore, { once: true });
+    window.requestAnimationFrame(() => window.print());
 }
 
 function render() {
@@ -677,6 +774,13 @@ root.addEventListener("click", (event) => {
     if (!button) return;
     switch (button.dataset.action) {
         case "compare": void compare(); break;
+        case "open-export": state.exportOpen = true; state.copyStatus = ""; render(); break;
+        case "close-export": state.exportOpen = false; state.copyStatus = ""; render(); break;
+        case "dismiss-export":
+            if (event.target === button) { state.exportOpen = false; state.copyStatus = ""; render(); }
+            break;
+        case "copy-summary": void copyChangeSummary(); break;
+        case "export-pdf": exportReportAsPdf(); break;
         case "open-settings": state.settingsOpen = true; render(); break;
         case "close-settings": state.settingsOpen = false; render(); break;
         case "dismiss-settings":
@@ -705,7 +809,7 @@ root.addEventListener("click", (event) => {
 });
 
 window.addEventListener("keydown", (event) => {
-    if (!state.result || state.editingFiles || event.ctrlKey || event.metaKey || event.altKey ||
+    if (!state.result || state.editingFiles || state.exportOpen || event.ctrlKey || event.metaKey || event.altKey ||
         /^(INPUT|TEXTAREA|SELECT)$/.test(event.target?.tagName ?? "") || event.target?.isContentEditable) return;
     const key = event.key.toLowerCase();
     if (key === "j" || key === "n") {
