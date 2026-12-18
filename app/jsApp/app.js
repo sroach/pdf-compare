@@ -423,7 +423,6 @@ function reportRowsMarkup(reportRows) {
         <td>${escapeHtml(row.item)}</td>
         <td>${escapeHtml(row.before)}</td>
         <td>${escapeHtml(row.after)}</td>
-        <td><span class="report-risk report-risk--${row.risk.toLowerCase()}">${escapeHtml(row.risk)}</span></td>
     </tr>`).join("");
 }
 
@@ -441,8 +440,8 @@ function exportDialog(reportRows, reportSummary) {
                 <section class="export-format"><h3>Format</h3><div class="format-card"><strong aria-hidden="true">▤</strong><span><b>PDF</b><small>For sharing and sign-off</small></span><span class="format-selected">Selected</span></div></section>
                 <p class="export-includes">Includes all text, number, visual, added, removed, and moved changes.</p>
                 <div class="report-preview-heading"><strong>Preview · ${reportRows.length} ${reportRows.length === 1 ? "change" : "changes"}</strong><span>${highRiskCount} high risk</span></div>
-                <div class="report-table-wrap"><table class="report-table"><thead><tr><th>Page</th><th>Type</th><th>Item</th><th>Before</th><th>After</th><th>Risk</th></tr></thead>
-                    <tbody>${reportRows.length ? reportRowsMarkup(reportRows) : `<tr><td class="report-empty" colspan="6">No changes found.</td></tr>`}</tbody></table></div>
+                <div class="report-table-wrap"><table class="report-table"><thead><tr><th>Page</th><th>Type</th><th>Item</th><th>Before</th><th>After</th></tr></thead>
+                    <tbody>${reportRows.length ? reportRowsMarkup(reportRows) : `<tr><td class="report-empty" colspan="5">No changes found.</td></tr>`}</tbody></table></div>
                 <section class="report-summary"><div class="report-summary-heading"><h3>Change summary</h3><button class="button secondary" data-action="copy-summary">Copy summary</button></div>
                     <pre>${escapeHtml(reportSummary)}</pre>${state.copyStatus ? `<p class="copy-status" role="status">${escapeHtml(state.copyStatus)}</p>` : ""}</section>
             </div>
@@ -458,8 +457,8 @@ function printableReport(reportRows, reportSummary) {
         <header><span>PDF COMPARE · CHANGE REPORT</span><h1>Comparison report</h1><p>${escapeHtml(beforeName)} <span aria-hidden="true">→</span> ${escapeHtml(afterName)}</p>
             <div class="print-report-meta"><span>${reportRows.length} ${reportRows.length === 1 ? "change" : "changes"}</span><span>${reportRows.filter((row) => row.risk === "High").length} high risk</span></div></header>
         <section><h2>Change summary</h2><pre>${escapeHtml(reportSummary)}</pre></section>
-        <section><h2>All changes</h2><div class="report-table-wrap"><table class="report-table"><thead><tr><th>Page</th><th>Type</th><th>Item</th><th>Before</th><th>After</th><th>Risk</th></tr></thead>
-            <tbody>${reportRows.length ? reportRowsMarkup(reportRows) : `<tr><td class="report-empty" colspan="6">No changes found.</td></tr>`}</tbody></table></div></section>
+        <section><h2>All changes</h2><div class="report-table-wrap"><table class="report-table"><thead><tr><th>Page</th><th>Type</th><th>Item</th><th>Before</th><th>After</th></tr></thead>
+            <tbody>${reportRows.length ? reportRowsMarkup(reportRows) : `<tr><td class="report-empty" colspan="5">No changes found.</td></tr>`}</tbody></table></div></section>
     </article>`;
 }
 
