@@ -6,6 +6,7 @@ COPY deploy/nginx.conf /etc/nginx/conf.d/default.conf
 COPY app/jsApp/index.html /usr/share/nginx/html/index.html
 COPY app/jsApp/app.js /usr/share/nginx/html/app.js
 COPY app/jsApp/api.js /usr/share/nginx/html/api.js
+COPY app/jsApp/change-list.js /usr/share/nginx/html/change-list.js
 COPY app/jsApp/demo-files.js /usr/share/nginx/html/demo-files.js
 COPY app/jsApp/highlights.js /usr/share/nginx/html/highlights.js
 COPY app/jsApp/report.js /usr/share/nginx/html/report.js

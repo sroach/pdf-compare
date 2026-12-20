@@ -15,11 +15,11 @@ jobs:
       - name: Check out source
         uses: actions/checkout@v6
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: 22
       - name: Set up Java
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5.7.0
         with:
           distribution: temurin
           java-version: '21'
@@ -124,7 +124,7 @@ jobs:
       - name: Check out source
         uses: actions/checkout@v6
       - name: Set up Java
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5.7.0
         with:
           distribution: temurin
           java-version: '25'
@@ -144,7 +144,7 @@ jobs:
         run: |
           mkdir -p standalone-package/web/demo-assets
           cp build/tasks/_server_executableJarJvm/server-jvm-executable.jar standalone-package/server.jar
-          cp app/jsApp/index.html app/jsApp/app.js app/jsApp/api.js app/jsApp/demo-files.js app/jsApp/highlights.js app/jsApp/report.js app/jsApp/styles.css app/jsApp/api-reference.html app/jsApp/openapi.yaml standalone-package/web/
+          cp app/jsApp/index.html app/jsApp/app.js app/jsApp/api.js app/jsApp/change-list.js app/jsApp/demo-files.js app/jsApp/highlights.js app/jsApp/report.js app/jsApp/styles.css app/jsApp/api-reference.html app/jsApp/openapi.yaml standalone-package/web/
           cp -R app/jsApp/demo-assets/. standalone-package/web/demo-assets/
           printf '{"version":"%s"}\n' "${IMAGE_VERSION}" > standalone-package/web/version.json
           cp deploy/standalone-nginx.conf standalone-package/nginx.conf
@@ -154,7 +154,7 @@ jobs:
       - name: Assemble web deployment package
         run: |
           mkdir -p web-package/web/demo-assets
-          cp app/jsApp/index.html app/jsApp/app.js app/jsApp/api.js app/jsApp/demo-files.js app/jsApp/highlights.js app/jsApp/report.js app/jsApp/styles.css app/jsApp/api-reference.html app/jsApp/openapi.yaml web-package/web/
+          cp app/jsApp/index.html app/jsApp/app.js app/jsApp/api.js app/jsApp/change-list.js app/jsApp/demo-files.js app/jsApp/highlights.js app/jsApp/report.js app/jsApp/styles.css app/jsApp/api-reference.html app/jsApp/openapi.yaml web-package/web/
           cp -R app/jsApp/demo-assets/. web-package/web/demo-assets/
           printf '{"version":"%s"}\n' "${IMAGE_VERSION}" > web-package/web/version.json
           cp deploy/standalone-nginx.conf web-package/nginx.conf
