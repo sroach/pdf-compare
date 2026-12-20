@@ -18,10 +18,16 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 22
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
       - name: Run tests
         run: |
           ./kotlin test
           npm test --prefix app/jsApp
+          ./mcp-service/mvnw --batch-mode -f mcp-service/pom.xml test
 
   publish:
     needs: verify
@@ -65,6 +71,27 @@ jobs:
           cache-from: type=gha,scope=server
           cache-to: type=gha,mode=max,scope=server
 
+      - name: Generate MCP image metadata
+        id: mcp-meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ${{ env.IMAGE_BASE }}-mcp
+          tags: |
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=semver,pattern={{major}}
+            type=raw,value=latest
+      - name: Build and push MCP image
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: Dockerfile.mcp
+          push: true
+          tags: ${{ steps.mcp-meta.outputs.tags }}
+          labels: ${{ steps.mcp-meta.outputs.labels }}
+          cache-from: type=gha,scope=mcp
+          cache-to: type=gha,mode=max,scope=mcp
+
       - name: Generate web image metadata
         id: web-meta
         uses: docker/metadata-action@v6
@@ -107,6 +134,8 @@ jobs:
         run: docker build --file Dockerfile.server --tag "pdf-compare-server:${IMAGE_VERSION}" --tag pdf-compare-server:latest .
       - name: Build web image
         run: docker build --build-arg "APP_VERSION=${IMAGE_VERSION}" --file Dockerfile.web --tag "pdf-compare-web:${IMAGE_VERSION}" --tag pdf-compare-web:latest .
+      - name: Build MCP image
+        run: docker build --file Dockerfile.mcp --tag "pdf-compare-mcp:${IMAGE_VERSION}" --tag pdf-compare-mcp:latest .
       - name: Build standalone server
         run: |
           ./kotlin package -m server -p jvm -v release -f executable-jar
@@ -136,7 +165,8 @@ jobs:
           mkdir -p deployment-package
           docker save --output deployment-package/images.tar \
             "pdf-compare-server:${IMAGE_VERSION}" pdf-compare-server:latest \
-            "pdf-compare-web:${IMAGE_VERSION}" pdf-compare-web:latest
+            "pdf-compare-web:${IMAGE_VERSION}" pdf-compare-web:latest \
+            "pdf-compare-mcp:${IMAGE_VERSION}" pdf-compare-mcp:latest
           cp deploy/compose.manual.yaml deployment-package/compose.yaml
           cp deploy/manual-deployment.md deployment-package/README.md
           tar -czf "pdf-compare-${GITHUB_REF_NAME}-deployment.tar.gz" -C deployment-package .
