@@ -4,7 +4,9 @@ info:
   version: 1.0.0
   description: >-
     Compare two PDFs and optionally render an aligned result page at higher resolution.
-    The API currently uses unversioned paths; deploy it behind the organization's API gateway.
+    Pin consumer requests to a major API contract with the api-version query parameter. Version 1 is supported;
+    requests without this parameter retain the legacy behavior for compatibility. Health and metrics paths remain
+    unversioned operational endpoints. Deploy behind the organization's API gateway.
 servers:
   - url: http://localhost:8091
     description: Local development server
@@ -18,6 +20,7 @@ paths:
         Successful responses may be large because page previews and the difference image are Base64-encoded PNGs.
       parameters:
         - $ref: '#/components/parameters/RequestId'
+        - $ref: '#/components/parameters/ApiVersion'
       requestBody:
         required: true
         content:
@@ -59,6 +62,7 @@ paths:
         is reduced when needed to satisfy render-dimension and pixel limits.
       parameters:
         - $ref: '#/components/parameters/RequestId'
+        - $ref: '#/components/parameters/ApiVersion'
       requestBody:
         required: true
         content:
@@ -135,6 +139,17 @@ paths:
                 type: string
 components:
   parameters:
+    ApiVersion:
+      name: api-version
+      in: query
+      required: false
+      description: >-
+        Set to 1 to pin this request to the stable v1 contract. Omit only for legacy compatibility. Unsupported or
+        repeated values return HTTP 400.
+      schema:
+        type: string
+        enum: ["1"]
+      example: "1"
     RequestId:
       name: X-Request-ID
       in: header
@@ -150,7 +165,7 @@ components:
         type: string
   responses:
     BadRequest:
-      description: Invalid multipart request, invalid PDF, unsupported dimensions/page count, or requested page not found.
+      description: Invalid or unsupported api-version, invalid multipart request/PDF, unsupported dimensions/page count, or requested page not found.
       headers:
         X-Request-ID:
           $ref: '#/components/headers/RequestId'

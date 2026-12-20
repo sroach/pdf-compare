@@ -127,7 +127,7 @@ function settingsDialog() {
                 <h2 id="settings-title">Advanced settings</h2>
                 <p>Choose the Ktor server that processes both PDFs.</p>
                 <label for="server-url">Comparison server URL</label>
-                <input id="server-url" name="server-url" type="text" inputmode="url" required value="${escapeHtml(state.serverUrl)}" placeholder="/compare or https://example.com/compare">
+                <input id="server-url" name="server-url" type="text" inputmode="url" required value="${escapeHtml(state.serverUrl)}" placeholder="/compare?api-version=1 or https://example.com/compare?api-version=1">
                 <div class="dialog-actions">
                     <button class="button secondary" type="button" data-action="close-settings">Cancel</button>
                     <button class="button primary" type="submit">Save settings</button>

@@ -1,11 +1,14 @@
-export const DEFAULT_COMPARE_URL = "/compare";
+export const DEFAULT_COMPARE_URL = "/compare?api-version=1";
 
 export function getRenderPageUrl(compareUrl) {
-    const trimmedUrl = compareUrl.trim().replace(/\/+$/, "");
-    const comparePath = trimmedUrl.endsWith("/compare")
-        ? trimmedUrl.slice(0, -"/compare".length)
-        : trimmedUrl;
-    return `${comparePath}/render-page` || "/render-page";
+    const trimmedUrl = compareUrl.trim();
+    const suffixIndex = trimmedUrl.search(/[?#]/);
+    const comparePath = (suffixIndex < 0 ? trimmedUrl : trimmedUrl.slice(0, suffixIndex)).replace(/\/+$/, "");
+    const queryAndHash = suffixIndex < 0 ? "" : trimmedUrl.slice(suffixIndex);
+    const renderPath = comparePath.endsWith("/compare")
+        ? comparePath.slice(0, -"/compare".length)
+        : comparePath;
+    return `${renderPath}/render-page${queryAndHash}` || "/render-page";
 }
 
 export function parseComparisonResponse(body) {

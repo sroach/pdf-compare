@@ -54,6 +54,39 @@ class PdfComparisonRouteTest {
     }
 
     @Test
+    fun `given api version one when comparing and rendering then both endpoints are available`() = testApplication {
+        application { module() }
+        val pdf = samplePdf("reference.pdf")
+
+        val comparison = client.post("/compare?api-version=1") {
+            setBody(multipart(pdf, pdf))
+        }
+        val renderedPage = client.post("/render-page?api-version=1") {
+            setBody(multipart(pdf, pdf, pageNumber = 1))
+        }
+        val metrics = client.get("/metrics").bodyAsText()
+
+        assertEquals(HttpStatusCode.OK, comparison.status)
+        assertTrue(comparison.bodyAsText().contains("\"visualEqual\":true"))
+        assertEquals(HttpStatusCode.OK, renderedPage.status)
+        assertTrue(renderedPage.bodyAsText().contains("\"pageNumber\":1"))
+        assertTrue(metrics.contains("route=\"/compare\""))
+        assertTrue(metrics.contains("route=\"/render-page\""))
+    }
+
+    @Test
+    fun `given an unsupported api version when comparing then it returns bad request`() = testApplication {
+        application { module() }
+
+        val response = client.post("/compare?api-version=2") {
+            setBody(multipart(samplePdf("reference.pdf"), samplePdf("reference.pdf")))
+        }
+
+        assertEquals(HttpStatusCode.BadRequest, response.status)
+        assertTrue(response.bodyAsText().contains("Unsupported or repeated api-version"))
+    }
+
+    @Test
     fun `given a request ID when compared then it is echoed and metrics are recorded`() = testApplication {
         application { module() }
         val pdf = samplePdf("reference.pdf")

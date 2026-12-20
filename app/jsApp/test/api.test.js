@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
     comparePdfs,
+    DEFAULT_COMPARE_URL,
     getRenderPageUrl,
     parseComparisonResponse,
     readServerError,
@@ -49,6 +50,19 @@ test("given a root-relative compare path when resolving the render endpoint then
     assert.equal(getRenderPageUrl("/compare"), "/render-page");
 });
 
+test("given a versioned compare URL when resolving the render endpoint then it preserves the query string", () => {
+    assert.equal(getRenderPageUrl("/compare?api-version=1"), "/render-page?api-version=1");
+    assert.equal(getRenderPageUrl("/compare/?api-version=1"), "/render-page?api-version=1");
+    assert.equal(
+        getRenderPageUrl("https://example.test/api/compare?api-version=1&region=west"),
+        "https://example.test/api/render-page?api-version=1&region=west",
+    );
+});
+
+test("given no saved endpoint when reading the default then it pins requests to API v1", () => {
+    assert.equal(DEFAULT_COMPARE_URL, "/compare?api-version=1");
+});
+
 test("given a complete comparison response when parsing then it returns the server result", () => {
     assert.deepEqual(parseComparisonResponse(JSON.stringify(comparisonResponse)), comparisonResponse);
 });
@@ -82,16 +96,16 @@ test("given two PDFs when comparing then it reports upload and processing states
     ]);
 });
 
-test("given a render request when posting then it includes both PDFs and the page number", async () => {
+test("given a versioned render request when posting then it includes both PDFs and the page number", async () => {
     let request;
     const page = { pageNumber: 2, dpi: 144, beforePngBase64: "abc", afterPngBase64: "def" };
-    const result = await renderPage("before.pdf", "after.pdf", 2, "/compare", async (url, options) => {
+    const result = await renderPage("before.pdf", "after.pdf", 2, DEFAULT_COMPARE_URL, async (url, options) => {
         request = { url, options };
         return new Response(JSON.stringify(page), { status: 200 });
     });
 
     assert.deepEqual(result, page);
-    assert.equal(request.url, "/render-page");
+    assert.equal(request.url, "/render-page?api-version=1");
     assert.equal(request.options.body.get("pageNumber"), "2");
 });
 

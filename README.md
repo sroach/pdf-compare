@@ -17,10 +17,10 @@ Start the server and static JavaScript app in separate terminals from the projec
 1. Start the comparison server: `./kotlin run -m server` — it listens on `http://localhost:8091`.
 2. Serve the frontend: `python3 -m http.server 8080 --directory app/jsApp` — open `http://localhost:8080`.
 
-The app uses the same-origin `/compare` endpoint by default, which works when it is served through the deployment Nginx
-configuration below. For local development, set the comparison server URL under **Advanced settings** to
-`http://localhost:8091/compare`. If port `8080` is occupied, start the frontend with
-`python3 -m http.server 8081 --directory app/jsApp` and open `http://localhost:8081`.
+The app uses the same-origin `/compare?api-version=1` endpoint by default, which works with the deployment Nginx
+configuration below because versioning is carried in the query string. For local development, set the comparison server
+URL under **Advanced settings** to `http://localhost:8091/compare?api-version=1`. If port `8080` is occupied, start the
+frontend with `python3 -m http.server 8081 --directory app/jsApp` and open `http://localhost:8081`.
 
 ## Container deployment
 
@@ -77,28 +77,37 @@ To deploy only the frontend alongside an already-running server, download `pdf-c
 
 API consumers can use the server without the browser UI. The [browser API reference](./app/jsApp/api-reference.html)
 provides a quick start and operational notes; the [OpenAPI 3.1 contract](./app/jsApp/openapi.yaml) defines request and
-response schemas. The server currently uses unversioned API paths. Review the contract when upgrading and validate
-compatibility before deploying a new server version.
+response schemas. Consumer API versions are selected with the `api-version` query parameter to preserve the established
+route paths used by Nginx and API gateways. Set `api-version=1` on both comparison operations to pin requests to the
+stable v1 contract. Requests without the parameter retain legacy behavior for existing integrations; new consumers
+should always specify a version. Unsupported or repeated version values return HTTP 400.
 
-The comparison server accepts `multipart/form-data` at `POST /compare`, with PDF files in fields `before` and `after`:
+Within a major version, changes must remain backward-compatible and additive. Changes that remove or rename fields,
+change their meaning, or alter existing behavior require a new major API version. Publish contract changes and migration
+guidance with releases; announce a deprecation and sunset date before removing a supported version. The query version is
+the API contract major and is independent of the product release version. Health and metrics routes remain unversioned
+operational endpoints.
+
+The comparison server accepts `multipart/form-data` at `POST /compare?api-version=1`, with PDF files in fields `before`
+and `after`:
 
 ```sh
-curl --fail-with-body -X POST http://localhost:8091/compare \
+curl --fail-with-body -X POST 'http://localhost:8091/compare?api-version=1' \
   -F "before=@server/test/resources/sample-pdfs/reference.pdf;type=application/pdf" \
   -F "after=@server/test/resources/sample-pdfs/text-changed.pdf;type=application/pdf"
 ```
 
-`POST /render-page` accepts the same two PDF fields plus a positive, one-based `pageNumber` in the aligned result. It
+`POST /render-page?api-version=1` accepts the same two PDF fields plus a positive, one-based `pageNumber` in the aligned result. It
 returns higher-resolution page images for targeted inspection. The comparison response includes page counts, text and
 visual equality flags, page change summaries, text highlights, and Base64-encoded PNG previews/difference images; large
 PDFs can therefore produce large JSON responses. Error responses are JSON objects with an `error` field. Invalid
-requests or PDFs return HTTP 400; a PDF larger than 10 MiB returns HTTP 413.
+requests, PDFs, or API version values return HTTP 400; a PDF larger than 10 MiB returns HTTP 413.
 
 Each PDF is limited to 10 MiB and 30 pages. Page dimensions are limited to 2048 PDF points and the comparison enforces a
 30-million-pixel total render budget. Text equality ignores whitespace after normalization. A page is marked visually
 changed when at least 0.001% of pixels differ, with a per-channel difference threshold of 16. Initial previews render at
-72 DPI; `POST /render-page` renders at up to 144 DPI within dimension/pixel limits. Example PDFs and comparison scenarios
-are in [`server/test/resources/sample-pdfs`](./server/test/resources/sample-pdfs/README.md).
+72 DPI; `POST /render-page?api-version=1` renders at up to 144 DPI within dimension/pixel limits. Example PDFs and
+comparison scenarios are in [`server/test/resources/sample-pdfs`](./server/test/resources/sample-pdfs/README.md).
 
 The application server does not implement authentication. In production, route API clients through the organization's
 API gateway and pass credentials according to that gateway's configuration; do not expose the server directly to the

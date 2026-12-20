@@ -21,6 +21,8 @@ private val requiredUploadNames = setOf("before", "after")
 internal fun Route.pdfComparisonRoute(comparisonService: PdfComparisonService) {
     post("/compare") {
         call.observeApiRequest("/compare") { observation ->
+            if (!call.validateApiVersion()) return@observeApiRequest
+
             if (!call.request.contentType().match(ContentType.MultiPart.FormData)) {
                 call.respondError(HttpStatusCode.BadRequest, "Expected a multipart/form-data request")
                 return@observeApiRequest
@@ -50,6 +52,8 @@ internal fun Route.pdfComparisonRoute(comparisonService: PdfComparisonService) {
 
     post("/render-page") {
         call.observeApiRequest("/render-page") { observation ->
+            if (!call.validateApiVersion()) return@observeApiRequest
+
             if (!call.request.contentType().match(ContentType.MultiPart.FormData)) {
                 call.respondError(HttpStatusCode.BadRequest, "Expected a multipart/form-data request")
                 return@observeApiRequest
@@ -76,6 +80,14 @@ internal fun Route.pdfComparisonRoute(comparisonService: PdfComparisonService) {
             call.respondText(result.toJson(), ContentType.Application.Json)
         }
     }
+}
+
+private suspend fun ApplicationCall.validateApiVersion(): Boolean {
+    val requestedVersions = request.queryParameters.getAll("api-version") ?: return true
+    if (requestedVersions.size == 1 && requestedVersions.single() == "1") return true
+
+    respondError(HttpStatusCode.BadRequest, "Unsupported or repeated api-version; supported value is 1")
+    return false
 }
 
 private suspend fun ApplicationCall.readPdfUploads(): PdfUploads {
