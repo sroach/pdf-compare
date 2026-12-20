@@ -22,10 +22,21 @@ fun Application.module() {
         anyHost()
         allowMethod(HttpMethod.Post)
         allowHeader(HttpHeaders.ContentType)
+        allowHeader("X-Request-ID")
+        exposeHeader("X-Request-ID")
     }
     routing {
         get("/") {
             call.respondText(sayHello("Ktor"))
+        }
+        get("/health/live") {
+            call.respondText("{\"status\":\"UP\"}", io.ktor.http.ContentType.Application.Json)
+        }
+        get("/health/ready") {
+            call.respondText("{\"status\":\"UP\"}", io.ktor.http.ContentType.Application.Json)
+        }
+        get("/metrics") {
+            call.respondMetrics()
         }
         pdfComparisonRoute(PdfComparisonService())
     }

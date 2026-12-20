@@ -73,26 +73,51 @@ To deploy only the frontend alongside an already-running server, download `pdf-c
   up to 144 DPI for sharper inspection; the actual DPI is reduced when needed to stay within the render dimension and
   pixel limits. This server-rendered enhancement is separate from the PDF.js view.
 
-## PDF comparison API
+## API reference
 
-The server accepts two PDF files as multipart fields named `before` and `after` at `POST /compare`:
+API consumers can use the server without the browser UI. The [browser API reference](./app/jsApp/api-reference.html)
+provides a quick start and operational notes; the [OpenAPI 3.1 contract](./app/jsApp/openapi.yaml) defines request and
+response schemas. The server currently uses unversioned API paths. Review the contract when upgrading and validate
+compatibility before deploying a new server version.
+
+The comparison server accepts `multipart/form-data` at `POST /compare`, with PDF files in fields `before` and `after`:
 
 ```sh
-curl -X POST http://localhost:8091/compare \
-  -F "before=@server/test/resources/sample-pdfs/reference.pdf" \
-  -F "after=@server/test/resources/sample-pdfs/text-changed.pdf"
+curl --fail-with-body -X POST http://localhost:8091/compare \
+  -F "before=@server/test/resources/sample-pdfs/reference.pdf;type=application/pdf" \
+  -F "after=@server/test/resources/sample-pdfs/text-changed.pdf;type=application/pdf"
 ```
 
-The JSON response reports text equality after whitespace normalization, visual equality, per-page text changes and
-concise semantic `changes` summaries, pixel-difference percentages, and a Base64-encoded PNG difference image
-(`differencePngBase64`). Changed pixels retain the underlying page content with a translucent red tint; matching pixels
-retain their original appearance. A pixel counts as changed when any RGB channel differs by more than 16, while a page is
-marked visually changed only when at least 0.001% of its pixels differ. Each upload is limited to 10 MiB; PDFs are limited
-to 30 pages and 2048-point page dimensions. Example PDFs and comparison scenarios are in
-[`server/test/resources/sample-pdfs`](./server/test/resources/sample-pdfs/README.md).
+`POST /render-page` accepts the same two PDF fields plus a positive, one-based `pageNumber` in the aligned result. It
+returns higher-resolution page images for targeted inspection. The comparison response includes page counts, text and
+visual equality flags, page change summaries, text highlights, and Base64-encoded PNG previews/difference images; large
+PDFs can therefore produce large JSON responses. Error responses are JSON objects with an `error` field. Invalid
+requests or PDFs return HTTP 400; a PDF larger than 10 MiB returns HTTP 413.
 
-The `POST /render-page` endpoint accepts the same `before` and `after` multipart PDF fields plus a `pageNumber` field.
-The browser uses it to fetch higher-resolution page images on demand in non-PDF.js viewer modes.
+Each PDF is limited to 10 MiB and 30 pages. Page dimensions are limited to 2048 PDF points and the comparison enforces a
+30-million-pixel total render budget. Text equality ignores whitespace after normalization. A page is marked visually
+changed when at least 0.001% of pixels differ, with a per-channel difference threshold of 16. Initial previews render at
+72 DPI; `POST /render-page` renders at up to 144 DPI within dimension/pixel limits. Example PDFs and comparison scenarios
+are in [`server/test/resources/sample-pdfs`](./server/test/resources/sample-pdfs/README.md).
+
+The application server does not implement authentication. In production, route API clients through the organization's
+API gateway and pass credentials according to that gateway's configuration; do not expose the server directly to the
+public internet.
+
+## Operational visibility
+
+- `GET /health/live` returns `{"status":"UP"}` while the server process responds. `GET /health/ready` currently reports
+  process availability too; the server has no external runtime dependencies.
+- `GET /metrics` exposes Prometheus text-format request counters, duration histograms, and parsed upload-byte totals for
+  `/compare` and `/render-page`. Metrics are process-local and reset on restart; scrape each instance and aggregate in
+  your monitoring system. Restrict this endpoint at the API gateway.
+- Comparison requests accept a validated `X-Request-ID` or generate a UUID, echo it in the response, and log it with
+  route, status, duration, upload bytes, and outcome. Logs omit PDF contents, extracted text, and filenames. Container
+  logs go to standard output; the standalone systemd deployment can be inspected with `journalctl` as described in
+  [`deploy/standalone-deployment.md`](./deploy/standalone-deployment.md).
+
+For container deployments, health and metrics endpoints are available on the private server service at port `8091`;
+scrape them from a trusted network rather than exposing `/metrics` through the public web frontend.
 
 ## Testing
 

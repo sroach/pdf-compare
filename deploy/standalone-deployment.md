@@ -27,6 +27,6 @@ This bundle contains the executable server JAR, the standalone JavaScript web ap
    sudo systemctl reload nginx
    ```
 
-The provided Nginx configuration serves the web app from `/var/www/pdf-compare/web` and proxies `/compare` and `/render-page` to the server on `127.0.0.1:8091`. It allows `22m` request bodies for PDF uploads. Keep port `8091` private; expose the app through Nginx over HTTPS.
+The provided Nginx configuration serves the web app from `/var/www/pdf-compare/web` and proxies `/compare` and `/render-page` to the server on `127.0.0.1:8091`. It allows `22m` request bodies for PDF uploads. Keep port `8091` private; expose the app through Nginx over HTTPS. The server exposes `/health/live`, `/health/ready`, and Prometheus-format `/metrics` on that private port. Scrape `/metrics` from a trusted monitoring process and restrict it at the API gateway when applicable. Metrics are process-local and reset on restart.
 
-To inspect server logs, run `sudo journalctl -u pdf-compare`. To stop the service, run `sudo systemctl disable --now pdf-compare`.
+Comparison responses echo `X-Request-ID` and server logs include it with route, status, duration, upload bytes, and outcome; PDF contents, extracted text, and filenames are not logged. To inspect server logs, run `sudo journalctl -u pdf-compare`. To stop the service, run `sudo systemctl disable --now pdf-compare`.

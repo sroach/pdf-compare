@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>PDF Compare API Reference</title>
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/swagger-ui-dist@5/swagger-ui.css">
+    <style>
+        :root { color-scheme: light; background: #fff; }
+        body { margin: 0; background: #fff; color: #172033; font: 16px/1.6 system-ui, sans-serif; }
+        .page-copy { max-width: 860px; margin: 0 auto; padding: 32px 20px; }
+        h1, h2 { line-height: 1.2; }
+        code, pre { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+        pre { overflow-x: auto; padding: 16px; border-radius: 8px; background: #f3f5f8; }
+        a { color: #2848bd; }
+        #swagger-ui { min-height: 100vh; }
+    </style>
+</head>
+<body>
+<main>
+    <div class="page-copy">
+        <p><a href="./">← PDF Compare</a></p>
+        <h1>PDF Compare API Reference</h1>
+        <p>Use the server directly for integrations that do not need the browser UI. The machine-readable <a href="./openapi.yaml">OpenAPI 3.1 contract</a> is the complete field-level reference.</p>
+
+        <h2>Quick start</h2>
+        <p>Send both files as <code>multipart/form-data</code> to <code>POST /compare</code>. The API server listens on port <code>8091</code> by default. Replace the URL with the address routed by your deployment.</p>
+        <pre><code>curl --fail-with-body -X POST "https://pdf-compare.example.com/compare" \
+  -F "before=@before.pdf;type=application/pdf" \
+  -F "after=@after.pdf;type=application/pdf"</code></pre>
+        <p>When the API gateway requires credentials, pass the headers or token configured by your administrator. The application server does not define an authentication scheme; deploy it behind the gateway.</p>
+        <p>When this page is served locally on port <code>8081</code>, Swagger UI's “Try it out” targets the API at <code>http://localhost:8091</code>. Otherwise it uses this page's host by default. If your API gateway uses a different address, add <code>?server=https%3A%2F%2Fapi.example.com</code> to this page's URL.</p>
+    </div>
+
+    <div id="swagger-ui" aria-label="Interactive API reference"></div>
+
+    <div class="page-copy">
+        <h2>Limits and comparison behavior</h2>
+        <ul>
+            <li>Each PDF must be no larger than 10 MiB; each document may have at most 30 pages.</li>
+            <li>Page dimensions are limited to 2048 PDF points. The comparison also enforces a 30-million-pixel total render budget.</li>
+            <li>Text equality ignores whitespace differences after normalization. Visual comparison flags a page at a pixel-difference threshold of 0.001%.</li>
+            <li>Initial page previews render at 72 DPI. <code>/render-page</code> renders at up to 144 DPI, subject to a 4096-pixel dimension cap and 12-million-pixel pair cap.</li>
+            <li>Response size can be substantial: image fields are Base64 encoded in JSON. Prefer downloading/rendering one page at a time when only detailed inspection is needed.</li>
+        </ul>
+
+        <h2>Errors and correlation</h2>
+        <p>Validation and upload errors use <code>application/json</code> with an <code>error</code> string. Invalid multipart fields, invalid PDFs, unsupported page counts/dimensions, and out-of-range page numbers return HTTP 400. A PDF larger than 10 MiB returns HTTP 413. Unexpected server errors return HTTP 500; use the status and request ID for support rather than relying on an error-body schema. Requests to the comparison endpoints accept an optional <code>X-Request-ID</code> containing 1–64 letters, digits, periods, underscores, or hyphens; otherwise the server generates a UUID. The same ID is returned in the response header and included in server logs.</p>
+
+        <h2>Operations and data handling</h2>
+        <p>Scrape <code>/metrics</code> per server instance; metric state is process-local and resets on restart. Restrict the metrics endpoint at the API gateway. Request logs include route, status, duration, request ID, upload byte count, and outcome; they exclude filenames, PDF contents, and extracted text. The PDFs are sent to the configured comparison server. Confirm retention and privacy policy with your deployment administrator before sending sensitive files.</p>
+        <p>API paths are currently unversioned. Review the OpenAPI contract when upgrading and validate compatibility before deploying a new server version.</p>
+    </div>
+</main>
+<script src="https://cdn.jsdelivr.net/npm/swagger-ui-dist@5/swagger-ui-bundle.js" crossorigin></script>
+<script>
+    const configuredServer = new URLSearchParams(window.location.search).get('server');
+    const isLocalStaticFrontend = ['localhost', '127.0.0.1'].includes(window.location.hostname)
+        && window.location.port === '8081';
+    const defaultServer = isLocalStaticFrontend
+        ? `${window.location.protocol}//${window.location.hostname}:8091`
+        : window.location.origin;
+    const apiServer = new URL(configuredServer || defaultServer, window.location.origin);
+
+    if (!['http:', 'https:'].includes(apiServer.protocol)) {
+        throw new Error('The API server URL must use HTTP or HTTPS.');
+    }
+
+    const CurrentServerPlugin = () => ({
+        statePlugins: {
+            spec: {
+                wrapActions: {
+                    updateJsonSpec: (originalAction) => (spec) => originalAction({
+                        ...spec,
+                        servers: [{ url: apiServer.toString().replace(/\/$/, ''), description: 'Current API deployment' }],
+                    }),
+                },
+            },
+        },
+    });
+
+    window.ui = SwaggerUIBundle({
+        url: './openapi.yaml',
+        dom_id: '#swagger-ui',
+        deepLinking: true,
+        presets: [SwaggerUIBundle.presets.apis],
+        plugins: [CurrentServerPlugin],
+        validatorUrl: null,
+    });
+</script>
+</body>
+</html>

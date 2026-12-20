@@ -80,6 +80,7 @@ jobs:
         with:
           context: .
           file: Dockerfile.web
+          build-args: APP_VERSION=${{ steps.web-meta.outputs.version }}
           push: true
           tags: ${{ steps.web-meta.outputs.tags }}
           labels: ${{ steps.web-meta.outputs.labels }}
@@ -105,7 +106,7 @@ jobs:
       - name: Build server image
         run: docker build --file Dockerfile.server --tag "pdf-compare-server:${IMAGE_VERSION}" --tag pdf-compare-server:latest .
       - name: Build web image
-        run: docker build --file Dockerfile.web --tag "pdf-compare-web:${IMAGE_VERSION}" --tag pdf-compare-web:latest .
+        run: docker build --build-arg "APP_VERSION=${IMAGE_VERSION}" --file Dockerfile.web --tag "pdf-compare-web:${IMAGE_VERSION}" --tag pdf-compare-web:latest .
       - name: Build standalone server
         run: |
           ./kotlin package -m server -p jvm -v release -f executable-jar
@@ -114,7 +115,8 @@ jobs:
         run: |
           mkdir -p standalone-package/web
           cp build/tasks/_server_executableJarJvm/server-jvm-executable.jar standalone-package/server.jar
-          cp app/jsApp/index.html app/jsApp/app.js app/jsApp/api.js app/jsApp/highlights.js app/jsApp/report.js app/jsApp/styles.css standalone-package/web/
+          cp app/jsApp/index.html app/jsApp/app.js app/jsApp/api.js app/jsApp/highlights.js app/jsApp/report.js app/jsApp/styles.css app/jsApp/api-reference.html app/jsApp/openapi.yaml standalone-package/web/
+          printf '{"version":"%s"}\n' "${IMAGE_VERSION}" > standalone-package/web/version.json
           cp deploy/standalone-nginx.conf standalone-package/nginx.conf
           cp deploy/standalone-deployment.md standalone-package/README.md
           cp deploy/standalone.service standalone-package/pdf-compare.service
@@ -122,7 +124,8 @@ jobs:
       - name: Assemble web deployment package
         run: |
           mkdir -p web-package/web
-          cp app/jsApp/index.html app/jsApp/app.js app/jsApp/api.js app/jsApp/highlights.js app/jsApp/report.js app/jsApp/styles.css web-package/web/
+          cp app/jsApp/index.html app/jsApp/app.js app/jsApp/api.js app/jsApp/highlights.js app/jsApp/report.js app/jsApp/styles.css app/jsApp/api-reference.html app/jsApp/openapi.yaml web-package/web/
+          printf '{"version":"%s"}\n' "${IMAGE_VERSION}" > web-package/web/version.json
           cp deploy/standalone-nginx.conf web-package/nginx.conf
           cp deploy/web-deployment.md web-package/README.md
           tar -czf "pdf-compare-${GITHUB_REF_NAME}-web.tar.gz" -C web-package .

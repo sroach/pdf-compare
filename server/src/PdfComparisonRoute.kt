@@ -20,55 +20,61 @@ private val requiredUploadNames = setOf("before", "after")
 
 internal fun Route.pdfComparisonRoute(comparisonService: PdfComparisonService) {
     post("/compare") {
-        if (!call.request.contentType().match(ContentType.MultiPart.FormData)) {
-            call.respondError(HttpStatusCode.BadRequest, "Expected a multipart/form-data request")
-            return@post
-        }
+        call.observeApiRequest("/compare") { observation ->
+            if (!call.request.contentType().match(ContentType.MultiPart.FormData)) {
+                call.respondError(HttpStatusCode.BadRequest, "Expected a multipart/form-data request")
+                return@observeApiRequest
+            }
 
-        val uploads = try {
-            call.readPdfUploads()
-        } catch (exception: UploadRequestException) {
-            call.respondError(exception.status, exception.message ?: "Invalid PDF upload")
-            return@post
-        } catch (exception: IOException) {
-            call.respondError(HttpStatusCode.BadRequest, "Unable to read multipart upload")
-            return@post
-        }
+            val uploads = try {
+                call.readPdfUploads()
+            } catch (exception: UploadRequestException) {
+                call.respondError(exception.status, exception.message ?: "Invalid PDF upload")
+                return@observeApiRequest
+            } catch (exception: IOException) {
+                call.respondError(HttpStatusCode.BadRequest, "Unable to read multipart upload")
+                return@observeApiRequest
+            }
+            observation.uploadedBytes = uploads.before.size.toLong() + uploads.after.size
 
-        val result = try {
-            comparisonService.compare(uploads.before, uploads.after)
-        } catch (exception: PdfComparisonException) {
-            call.respondError(HttpStatusCode.BadRequest, exception.message ?: "Unable to compare PDFs")
-            return@post
-        }
+            val result = try {
+                comparisonService.compare(uploads.before, uploads.after)
+            } catch (exception: PdfComparisonException) {
+                call.respondError(HttpStatusCode.BadRequest, exception.message ?: "Unable to compare PDFs")
+                return@observeApiRequest
+            }
 
-        call.respondText(result.toJson(), ContentType.Application.Json)
+            call.respondText(result.toJson(), ContentType.Application.Json)
+        }
     }
 
     post("/render-page") {
-        if (!call.request.contentType().match(ContentType.MultiPart.FormData)) {
-            call.respondError(HttpStatusCode.BadRequest, "Expected a multipart/form-data request")
-            return@post
-        }
+        call.observeApiRequest("/render-page") { observation ->
+            if (!call.request.contentType().match(ContentType.MultiPart.FormData)) {
+                call.respondError(HttpStatusCode.BadRequest, "Expected a multipart/form-data request")
+                return@observeApiRequest
+            }
 
-        val upload = try {
-            call.readRenderPageUpload()
-        } catch (exception: UploadRequestException) {
-            call.respondError(exception.status, exception.message ?: "Invalid PDF upload")
-            return@post
-        } catch (exception: IOException) {
-            call.respondError(HttpStatusCode.BadRequest, "Unable to read multipart upload")
-            return@post
-        }
+            val upload = try {
+                call.readRenderPageUpload()
+            } catch (exception: UploadRequestException) {
+                call.respondError(exception.status, exception.message ?: "Invalid PDF upload")
+                return@observeApiRequest
+            } catch (exception: IOException) {
+                call.respondError(HttpStatusCode.BadRequest, "Unable to read multipart upload")
+                return@observeApiRequest
+            }
+            observation.uploadedBytes = upload.before.size.toLong() + upload.after.size
 
-        val result = try {
-            comparisonService.renderSelectedPage(upload.before, upload.after, upload.pageNumber)
-        } catch (exception: PdfComparisonException) {
-            call.respondError(HttpStatusCode.BadRequest, exception.message ?: "Unable to render PDF page")
-            return@post
-        }
+            val result = try {
+                comparisonService.renderSelectedPage(upload.before, upload.after, upload.pageNumber)
+            } catch (exception: PdfComparisonException) {
+                call.respondError(HttpStatusCode.BadRequest, exception.message ?: "Unable to render PDF page")
+                return@observeApiRequest
+            }
 
-        call.respondText(result.toJson(), ContentType.Application.Json)
+            call.respondText(result.toJson(), ContentType.Application.Json)
+        }
     }
 }
 

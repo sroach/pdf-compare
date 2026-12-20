@@ -18,6 +18,8 @@ const state = {
     comparisonProgress: null,
     editingFiles: false,
     settingsOpen: false,
+    infoDialog: null,
+    appVersion: "development",
     exportOpen: false,
     printingReport: false,
     copyStatus: "",
@@ -135,6 +137,54 @@ function settingsDialog() {
     </div>`;
 }
 
+function infoButtonsMarkup() {
+    return `<button class="button quiet info-button" data-action="open-help" aria-label="Help"><span aria-hidden="true">?</span><span>Help</span></button>
+        <button class="button quiet info-button" data-action="open-about" aria-label="About PDF Compare"><span aria-hidden="true">ⓘ</span><span>About</span></button>`;
+}
+
+function infoDialog() {
+    if (!state.infoDialog) return "";
+    const isHelp = state.infoDialog === "help";
+    const title = isHelp ? "Help" : "About PDF Compare";
+    const content = isHelp
+        ? `<h3>Quick start</h3>
+            <ol><li>Choose the original PDF under <strong>Before PDF</strong> and the revised PDF under <strong>After PDF</strong>.</li><li>Select <strong>Compare PDFs</strong>; both files are sent to the configured comparison server.</li><li>Use the page list, filters, and previous/next change controls to review the results.</li></ol>
+            <h3>Viewing results</h3>
+            <ul><li><strong>Side by side</strong> shows the two page images next to one another.</li><li><strong>Overlay</strong> layers the revised page over the original; adjust the opacity to reveal alignment changes.</li><li><strong>Text diff</strong> compares extracted page text and highlights text changes.</li><li><strong>PDF.js</strong> renders the selected local files in the browser. PDF.js is loaded from jsDelivr; a network connection is required the first time this mode is used.</li></ul>
+            <h3>Limits and troubleshooting</h3>
+            <p>Each PDF can be up to 10 MiB and 30 pages. Page dimensions are limited to 2048 PDF points and comparisons have a total render-pixel limit. If comparison fails, confirm that both files are valid PDFs and within these limits. For connection or cross-origin errors, check the comparison server URL in <strong>Advanced settings</strong> and ask your administrator to verify gateway routing and browser CORS configuration.</p>
+            <h3>Data handling</h3>
+            <p>Comparisons upload both PDFs to the configured server. PDF.js displays the selected local files in your browser, but does not replace the server upload used for comparison. Ask your deployment administrator about retention and privacy policies before uploading sensitive documents.</p>
+            <p><a href="./api-reference.html">API reference</a> · <a href="./openapi.yaml">OpenAPI contract</a></p>`
+        : `<p>PDF Compare helps review text and visual differences between two PDF documents.</p>
+            <p><strong>Web UI version:</strong> ${escapeHtml(state.appVersion)}</p>
+            <p><strong>License:</strong> MIT · <a href="https://opensource.org/license/mit" target="_blank" rel="noopener">License terms</a></p>
+            <p><strong>Third-party component:</strong> PDF.js ${PDFJS_VERSION}, loaded from jsDelivr · <a href="https://www.npmjs.com/package/pdfjs-dist/v/${PDFJS_VERSION}" target="_blank" rel="noopener">PDF.js package and license</a></p>
+            <p><strong>Support:</strong> Contact your PDF Compare deployment administrator for access, configuration, or support.</p>
+            <p><strong>Privacy:</strong> PDFs are sent to the configured comparison server; consult your deployment administrator for retention and privacy details.</p>
+            <p><a href="./api-reference.html">API reference</a> · <a href="./openapi.yaml">OpenAPI contract</a> · <button class="text-link" data-action="open-help">Help and data handling</button></p>`;
+    return `<div class="dialog-backdrop" data-action="dismiss-info">
+        <section class="info-dialog" role="dialog" aria-modal="true" aria-labelledby="info-dialog-title">
+            <header class="info-dialog-header"><h2 id="info-dialog-title">${title}</h2><button class="button secondary" data-action="close-info">Close</button></header>
+            <div class="info-dialog-content">${content}</div>
+        </section>
+    </div>`;
+}
+
+async function loadAppVersion() {
+    try {
+        const response = await fetch(new URL("./version.json", import.meta.url), { cache: "no-store" });
+        if (!response.ok) return;
+        const version = (await response.json())?.version;
+        if (typeof version === "string" && version.trim()) {
+            state.appVersion = version.trim();
+            if (state.infoDialog === "about") render();
+        }
+    } catch {
+        // The About panel keeps its development fallback if version metadata is unavailable.
+    }
+}
+
 function renderSetup() {
     const backButton = state.result
         ? `<button class="button secondary" data-action="back-to-results">Back to results</button>`
@@ -147,7 +197,7 @@ function renderSetup() {
             : "Start the comparison when you’re ready.";
     root.innerHTML = `<header class="topbar">
         <a class="brand" href="./" aria-label="PDF Compare home"><span class="brand-mark">PDF</span><span><strong>Compare</strong><small>Document review</small></span></a>
-        <div class="topbar-actions">${backButton}<button class="button quiet settings-button" data-action="open-settings" title="Comparison settings" aria-label="Comparison settings">⚙ <span>Advanced settings</span></button></div>
+        <div class="topbar-actions">${backButton}${infoButtonsMarkup()}<button class="button quiet settings-button" data-action="open-settings" title="Comparison settings" aria-label="Comparison settings">⚙ <span>Advanced settings</span></button></div>
     </header>
     <main class="setup-main">
         <section class="setup-card" aria-labelledby="setup-title">
@@ -169,7 +219,7 @@ function renderSetup() {
             ${state.error ? `<div class="alert error" role="alert">${escapeHtml(state.error)}</div>` : ""}
             <p class="privacy-note">Your PDFs are sent to the configured comparison server for processing.</p>
         </section>
-    </main>${settingsDialog()}`;
+    </main>${settingsDialog()}${infoDialog()}`;
 }
 
 function changeListItem(item) {
@@ -331,7 +381,7 @@ function renderResults() {
     root.innerHTML = `<header class="topbar result-topbar">
         <a class="brand" href="./" aria-label="PDF Compare home"><span class="brand-mark">PDF</span><span><strong>Compare</strong><small>Document review</small></span></a>
         <div class="file-summary"><span><small>BEFORE</small><strong title="${escapeHtml(state.before?.name || "Before PDF")}">${escapeHtml(state.before?.name || "Before PDF")}</strong></span><span class="file-separator">→</span><span><small>AFTER</small><strong title="${escapeHtml(state.after?.name || "After PDF")}">${escapeHtml(state.after?.name || "After PDF")}</strong></span></div>
-        <div class="topbar-actions"><button class="button secondary" data-action="open-export">Export report</button><button class="button secondary" data-action="change-files">Change files</button><button class="button quiet settings-button" data-action="open-settings" title="Comparison settings" aria-label="Comparison settings">⚙</button></div>
+        <div class="topbar-actions"><button class="button secondary" data-action="open-export">Export report</button><button class="button secondary" data-action="change-files">Change files</button>${infoButtonsMarkup()}<button class="button quiet settings-button" data-action="open-settings" title="Comparison settings" aria-label="Comparison settings">⚙</button></div>
     </header>
     <main class="results-main ${state.sidebarCollapsed ? "sidebar-collapsed" : ""}">
         <aside class="sidebar ${state.sidebarCollapsed ? "collapsed" : ""}">
@@ -389,7 +439,7 @@ function renderResults() {
                 ${pageContent}
             </div>
         </section>
-    </main>${settingsDialog()}${state.exportOpen ? exportDialog(reportRows, reportSummary) : ""}${printableReport(reportRows, reportSummary)}`;
+    </main>${settingsDialog()}${infoDialog()}${state.exportOpen ? exportDialog(reportRows, reportSummary) : ""}${printableReport(reportRows, reportSummary)}`;
     if (state.pendingChangeFocusKey) {
         const target = changeItems.find((item) => item.key === state.pendingChangeFocusKey);
         const targetPage = target && pages[target.pageIndex];
@@ -785,6 +835,12 @@ root.addEventListener("click", (event) => {
         case "dismiss-settings":
             if (event.target === button) { state.settingsOpen = false; render(); }
             break;
+        case "open-help": state.infoDialog = "help"; render(); break;
+        case "open-about": state.infoDialog = "about"; render(); break;
+        case "close-info": state.infoDialog = null; render(); break;
+        case "dismiss-info":
+            if (event.target === button) { state.infoDialog = null; render(); }
+            break;
         case "back-to-results": state.editingFiles = false; state.error = ""; render(); break;
         case "change-files": state.editingFiles = true; render(); break;
         case "select-page": selectPage(Number(button.dataset.index)); break;
@@ -808,6 +864,12 @@ root.addEventListener("click", (event) => {
 });
 
 window.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && (state.infoDialog || state.settingsOpen)) {
+        state.infoDialog = null;
+        state.settingsOpen = false;
+        render();
+        return;
+    }
     if (!state.result || state.editingFiles || state.exportOpen || event.ctrlKey || event.metaKey || event.altKey ||
         /^(INPUT|TEXTAREA|SELECT)$/.test(event.target?.tagName ?? "") || event.target?.isContentEditable) return;
     const key = event.key.toLowerCase();
@@ -869,3 +931,4 @@ root.addEventListener("pointerup", (event) => {
 });
 
 render();
+void loadAppVersion();

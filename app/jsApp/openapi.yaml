@@ -1,0 +1,340 @@
+openapi: 3.1.0
+info:
+  title: PDF Compare API
+  version: 1.0.0
+  description: >-
+    Compare two PDFs and optionally render an aligned result page at higher resolution.
+    The API currently uses unversioned paths; deploy it behind the organization's API gateway.
+servers:
+  - url: http://localhost:8091
+    description: Local development server
+paths:
+  /compare:
+    post:
+      operationId: comparePdfs
+      summary: Compare two PDFs
+      description: >-
+        Extracts and compares text and page images. Each PDF is limited to 10 MiB and 30 pages.
+        Successful responses may be large because page previews and the difference image are Base64-encoded PNGs.
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [before, after]
+              properties:
+                before:
+                  type: string
+                  format: binary
+                  description: Original PDF, maximum 10 MiB.
+                after:
+                  type: string
+                  format: binary
+                  description: Revised PDF, maximum 10 MiB.
+      responses:
+        '200':
+          description: Comparison completed.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/RequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ComparisonResult'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /render-page:
+    post:
+      operationId: renderComparisonPage
+      summary: Render one aligned page pair at higher resolution
+      description: >-
+        Renders a one-based page number in the aligned comparison result. Output resolution is up to 144 DPI and
+        is reduced when needed to satisfy render-dimension and pixel limits.
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [before, after, pageNumber]
+              properties:
+                before:
+                  type: string
+                  format: binary
+                  description: Original PDF, maximum 10 MiB.
+                after:
+                  type: string
+                  format: binary
+                  description: Revised PDF, maximum 10 MiB.
+                pageNumber:
+                  type: integer
+                  minimum: 1
+                  description: One-based page number in the aligned comparison result.
+      responses:
+        '200':
+          description: High-resolution images for the requested aligned page.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/RequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HighResolutionPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /health/live:
+    get:
+      operationId: liveness
+      summary: Check whether the server process is running
+      responses:
+        '200':
+          description: The server process is responding.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthStatus'
+  /health/ready:
+    get:
+      operationId: readiness
+      summary: Check whether the server is ready to receive requests
+      description: The current service has no external runtime dependencies, so readiness reports process availability.
+      responses:
+        '200':
+          description: The server is ready.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthStatus'
+  /metrics:
+    get:
+      operationId: scrapeMetrics
+      summary: Scrape Prometheus-format process metrics
+      description: >-
+        Exposes process-local counters and duration histograms for POST /compare and POST /render-page.
+        The counters reset when the process restarts; scrape each instance and aggregate in the monitoring system.
+        Restrict access to this endpoint at the API gateway.
+      responses:
+        '200':
+          description: Prometheus text exposition format, version 0.0.4.
+          content:
+            text/plain:
+              schema:
+                type: string
+components:
+  parameters:
+    RequestId:
+      name: X-Request-ID
+      in: header
+      required: false
+      description: Optional correlation ID (1–64 characters matching letters, digits, dot, underscore, or hyphen). A generated UUID is used otherwise.
+      schema:
+        type: string
+        pattern: '^[A-Za-z0-9._-]{1,64}$'
+  headers:
+    RequestId:
+      description: Correlation ID used in the corresponding server log entry.
+      schema:
+        type: string
+  responses:
+    BadRequest:
+      description: Invalid multipart request, invalid PDF, unsupported dimensions/page count, or requested page not found.
+      headers:
+        X-Request-ID:
+          $ref: '#/components/headers/RequestId'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            error: Upload both before and after PDF files
+    PayloadTooLarge:
+      description: One uploaded PDF exceeds 10 MiB.
+      headers:
+        X-Request-ID:
+          $ref: '#/components/headers/RequestId'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            error: Each PDF must be 10 MiB or smaller
+    ServerError:
+      description: Unexpected server failure. Use the response status and X-Request-ID for support; the response body is not guaranteed to use the application error schema.
+      headers:
+        X-Request-ID:
+          $ref: '#/components/headers/RequestId'
+  schemas:
+    ErrorResponse:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: string
+          description: Human-readable validation or processing error.
+    HealthStatus:
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: string
+          const: UP
+    ComparisonResult:
+      type: object
+      required: [beforePageCount, afterPageCount, textEqual, visualEqual, pages]
+      properties:
+        beforePageCount:
+          type: integer
+          minimum: 0
+        afterPageCount:
+          type: integer
+          minimum: 0
+        textEqual:
+          type: boolean
+          description: True only when page counts match and extracted text matches after whitespace normalization.
+        visualEqual:
+          type: boolean
+          description: True only when page counts match and no page exceeds the visual-difference threshold.
+        pages:
+          type: array
+          items:
+            $ref: '#/components/schemas/PageComparison'
+    PageComparison:
+      type: object
+      required: [pageNumber, textChanged, beforeText, afterText, changes, beforePageNumber, afterPageNumber, visualChanged, beforeWidth, beforeHeight, afterWidth, afterHeight, beforePngBase64, afterPngBase64, beforeTextHighlights, afterTextHighlights, changeHighlights, changedPixels, totalPixels, differencePercent, differencePngBase64]
+      properties:
+        pageNumber:
+          type: integer
+          minimum: 1
+          description: One-based index in the aligned result.
+        textChanged:
+          type: boolean
+        beforeText:
+          type: [string, 'null']
+          description: Extracted page text when text changed; otherwise null.
+        afterText:
+          type: [string, 'null']
+          description: Extracted page text when text changed; otherwise null.
+        changes:
+          type: array
+          items:
+            type: string
+          description: Concise semantic or visual change summaries.
+        beforePageNumber:
+          type: [integer, 'null']
+          description: One-based source page number, or null when the page is added.
+        afterPageNumber:
+          type: [integer, 'null']
+          description: One-based source page number, or null when the page is removed.
+        visualChanged:
+          type: boolean
+        beforeWidth:
+          type: [integer, 'null']
+          description: Rendered preview width in pixels.
+        beforeHeight:
+          type: [integer, 'null']
+          description: Rendered preview height in pixels.
+        afterWidth:
+          type: [integer, 'null']
+        afterHeight:
+          type: [integer, 'null']
+        beforePngBase64:
+          $ref: '#/components/schemas/NullablePng'
+        afterPngBase64:
+          $ref: '#/components/schemas/NullablePng'
+        beforeTextHighlights:
+          type: array
+          items:
+            $ref: '#/components/schemas/TextHighlight'
+        afterTextHighlights:
+          type: array
+          items:
+            $ref: '#/components/schemas/TextHighlight'
+        changeHighlights:
+          type: array
+          items:
+            $ref: '#/components/schemas/ChangeHighlight'
+        changedPixels:
+          type: integer
+          format: int64
+        totalPixels:
+          type: integer
+          format: int64
+        differencePercent:
+          type: number
+          format: double
+        differencePngBase64:
+          $ref: '#/components/schemas/NullablePng'
+    HighResolutionPage:
+      type: object
+      required: [pageNumber, dpi, beforeWidth, beforeHeight, afterWidth, afterHeight, beforePngBase64, afterPngBase64]
+      properties:
+        pageNumber:
+          type: integer
+          minimum: 1
+        dpi:
+          type: number
+          format: double
+        beforeWidth:
+          type: [integer, 'null']
+        beforeHeight:
+          type: [integer, 'null']
+        afterWidth:
+          type: [integer, 'null']
+        afterHeight:
+          type: [integer, 'null']
+        beforePngBase64:
+          $ref: '#/components/schemas/NullablePng'
+        afterPngBase64:
+          $ref: '#/components/schemas/NullablePng'
+    NullablePng:
+      type: [string, 'null']
+      contentEncoding: base64
+      contentMediaType: image/png
+    TextHighlight:
+      type: object
+      required: [x, y, width, height]
+      description: Normalized rectangle in the page preview coordinate space, with values from 0 to 1.
+      properties:
+        x:
+          type: number
+          minimum: 0
+          maximum: 1
+        y:
+          type: number
+          minimum: 0
+          maximum: 1
+        width:
+          type: number
+          minimum: 0
+          maximum: 1
+        height:
+          type: number
+          minimum: 0
+          maximum: 1
+    ChangeHighlight:
+      type: object
+      required: [change, before, after]
+      properties:
+        change:
+          type: string
+        before:
+          type: array
+          items:
+            $ref: '#/components/schemas/TextHighlight'
+        after:
+          type: array
+          items:
+            $ref: '#/components/schemas/TextHighlight'

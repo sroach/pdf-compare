@@ -1,9 +1,11 @@
 package gy.roach.pdfcompare.server
 
-import io.ktor.client.request.post
-import io.ktor.client.request.setBody
 import io.ktor.client.request.forms.MultiPartFormDataContent
 import io.ktor.client.request.forms.formData
+import io.ktor.client.request.get
+import io.ktor.client.request.header
+import io.ktor.client.request.post
+import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
 import io.ktor.http.Headers
@@ -49,6 +51,24 @@ class PdfComparisonRouteTest {
         assertTrue(body.contains("\"afterTextHighlights\":[]"))
         assertNotNull(decodedPng(body, "beforePngBase64"))
         assertNotNull(decodedPng(body, "afterPngBase64"))
+    }
+
+    @Test
+    fun `given a request ID when compared then it is echoed and metrics are recorded`() = testApplication {
+        application { module() }
+        val pdf = samplePdf("reference.pdf")
+
+        val response = client.post("/compare") {
+            header("X-Request-ID", "trace-test-123")
+            setBody(multipart(pdf, pdf))
+        }
+        val metrics = client.get("/metrics").bodyAsText()
+
+        assertEquals(HttpStatusCode.OK, response.status)
+        assertEquals("trace-test-123", response.headers["X-Request-ID"])
+        assertTrue(metrics.contains("pdf_compare_http_requests_total{route=\"/compare\",status=\"200\"}"))
+        assertTrue(metrics.contains("pdf_compare_http_request_duration_seconds_count{route=\"/compare\"}"))
+        assertTrue(metrics.contains("pdf_compare_uploaded_bytes_total{route=\"/compare\"}"))
     }
 
     @Test

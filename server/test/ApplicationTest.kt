@@ -23,6 +23,19 @@ class ApplicationTest {
     }
 
     @Test
+    fun `given health endpoints when checked then liveness and readiness are up`() = testApplication {
+        application { module() }
+
+        val liveness = client.get("/health/live")
+        val readiness = client.get("/health/ready")
+
+        assertEquals(HttpStatusCode.OK, liveness.status)
+        assertEquals("{\"status\":\"UP\"}", liveness.bodyAsText())
+        assertEquals(HttpStatusCode.OK, readiness.status)
+        assertEquals("{\"status\":\"UP\"}", readiness.bodyAsText())
+    }
+
+    @Test
     fun `given browser preflight when comparison endpoint is requested then cors allows the origin`() = testApplication {
         application { module() }
 
