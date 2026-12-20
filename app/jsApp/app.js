@@ -1,5 +1,6 @@
 import { comparePdfs, DEFAULT_COMPARE_URL, renderPage } from "./api.js";
 import { getChangeItems, getChangePresentation, getPageChangeCount, getPageChangeDensity } from "./change-list.js";
+import { loadDemoPdfs } from "./demo-files.js";
 import { renderPageSurface } from "./highlights.js";
 import { getReportRows, getReportSummary } from "./report.js";
 
@@ -19,6 +20,7 @@ const state = {
     editingFiles: false,
     settingsOpen: false,
     infoDialog: null,
+    isLoadingDemo: false,
     appVersion: "development",
     exportOpen: false,
     printingReport: false,
@@ -201,9 +203,61 @@ function renderSetup() {
     </header>
     <main class="setup-main">
         <section class="setup-card" aria-labelledby="setup-title">
-            <div class="eyebrow">PDF REVIEW WORKSPACE</div>
-            <h1 id="setup-title">Choose documents</h1>
-            <p class="lead">Add the original and revised PDFs to compare text and page appearance.</p>
+            <div class="setup-intro ${selectedCount === 0 ? "setup-intro--preview" : ""}">
+                <div class="setup-copy">
+                    <div class="eyebrow">PDF REVIEW WORKSPACE</div>
+                    <h1 id="setup-title">Choose documents</h1>
+                    <p class="lead">Add the original and revised PDFs to compare text and page appearance.</p>
+                </div>
+                ${selectedCount === 0 ? `<div class="landing-demo" role="button" tabindex="0" data-action="load-demo" aria-disabled="${state.isLoadingDemo}" aria-busy="${state.isLoadingDemo}" aria-label="Run a real comparison with the sample baseline and revised PDFs. The files will be uploaded to the configured comparison server.">
+                    <div class="landing-demo__window" aria-hidden="true">
+                        <div class="landing-demo__chrome">
+                            <span class="landing-demo__window-dots"><i></i><i></i><i></i></span>
+                            <span class="landing-demo__window-title">PDF Compare <span>·</span> Sample walkthrough</span>
+                            <span class="landing-demo__recording"><i></i> DEMO</span>
+                        </div>
+                        <div class="landing-demo__stage">
+                            <div class="landing-demo__screen landing-demo__screen--setup">
+                                <div class="landing-demo__screen-heading"><span>Choose documents</span><small>NEW COMPARISON</small></div>
+                                <div class="landing-demo__files">
+                                    <div class="landing-demo__file">
+                                        <span class="landing-demo__file-side">BEFORE</span>
+                                        <span class="landing-demo__file-icon">PDF</span>
+                                        <span class="landing-demo__file-info"><strong>contract_spec_v1_baseline.pdf</strong><small>Version 1.0 · 3 pages</small></span>
+                                        <span class="landing-demo__file-check">✓</span>
+                                    </div>
+                                    <div class="landing-demo__file landing-demo__file--after">
+                                        <span class="landing-demo__file-side">AFTER</span>
+                                        <span class="landing-demo__file-icon">PDF</span>
+                                        <span class="landing-demo__file-info"><strong>contract_spec_v2_revised.pdf</strong><small>Version 2.0 · 4 pages</small></span>
+                                        <span class="landing-demo__file-check">✓</span>
+                                    </div>
+                                </div>
+                                <div class="landing-demo__action-row"><span>Both PDFs are ready</span><span class="landing-demo__compare-button">${state.isLoadingDemo ? "Loading samples…" : "Compare PDFs"} <b>→</b></span></div>
+                                <div class="landing-demo__progress"><span>Comparing sample documents…</span><span class="landing-demo__progress-track"><i></i></span></div>
+                            </div>
+                            <div class="landing-demo__screen landing-demo__screen--results">
+                                <div class="landing-demo__result-heading"><span><strong>Comparison results</strong><small>Baseline → Revised</small></span><b>READY</b></div>
+                                <div class="landing-demo__result-layout">
+                                    <div class="landing-demo__changes">
+                                        <span class="landing-demo__changes-label">EXAMPLE CHANGES</span>
+                                        <div class="landing-demo__change landing-demo__change--active"><small>PAGE 1 · SERVICE LEVEL</small><strong>99.90% <i>→</i> 99.99%</strong></div>
+                                        <div class="landing-demo__change"><small>PAGE 2 → 3 · SECURITY</small><strong>TLS 1.2 <i>→</i> TLS 1.3</strong></div>
+                                        <div class="landing-demo__change"><small>ADDED IN V2</small><strong>Hardware-backed MFA</strong></div>
+                                    </div>
+                                    <div class="landing-demo__pages">
+                                        <figure><figcaption>BEFORE · V1.0</figcaption><img src="./demo-assets/contract-baseline-page-1.png" alt="" loading="eager"></figure>
+                                        <figure><figcaption>AFTER · V2.0</figcaption><img src="./demo-assets/contract-revised-page-1.png" alt="" loading="eager"></figure>
+                                    </div>
+                                </div>
+                            </div>
+                            <span class="landing-demo__cursor"><svg viewBox="0 0 18 22" aria-hidden="true"><path d="M1 1v18l5-5 3.5 7 3-1.5-3.5-7 7-.5z" fill="white" stroke="#253047" stroke-width="1.5" stroke-linejoin="round"/></svg></span>
+                        </div>
+                        <div class="landing-demo__playback"><span>▶</span><span class="landing-demo__timeline"><i></i></span><small>00:12</small><b>LOOP</b></div>
+                    </div>
+                    <p class="landing-demo__caption">${state.isLoadingDemo ? "Loading sample PDFs…" : "Click to compare the synthetic samples · uploads to your configured server"}</p>
+                </div>` : ""}
+            </div>
             <div class="upload-grid">${fileCard("Before PDF", "before", state.before)}${fileCard("After PDF", "after", state.after)}</div>
             <div class="selection-status" role="status" aria-live="polite"><strong>${selectionHeading}</strong><span>${selectionMessage}</span></div>
             <div class="setup-actions">
@@ -593,6 +647,23 @@ function chooseFile(side, file) {
     render();
 }
 
+async function loadDemoComparison() {
+    if (state.isLoadingDemo || state.isComparing) return;
+    state.isLoadingDemo = true;
+    state.error = "";
+    render();
+    try {
+        [state.before, state.after] = await loadDemoPdfs();
+    } catch (error) {
+        state.isLoadingDemo = false;
+        state.error = error instanceof Error ? error.message : "Could not load the sample PDFs.";
+        render();
+        return;
+    }
+    state.isLoadingDemo = false;
+    await compare();
+}
+
 async function compare() {
     if (!state.before || !state.after || state.isComparing) return;
     const serverUrl = state.serverUrl.trim();
@@ -818,11 +889,19 @@ root.addEventListener("submit", (event) => {
     render();
 });
 
+root.addEventListener("keydown", (event) => {
+    const demo = event.target.closest("[data-action='load-demo']");
+    if (!demo || (event.key !== "Enter" && event.key !== " ")) return;
+    event.preventDefault();
+    void loadDemoComparison();
+});
+
 root.addEventListener("click", (event) => {
     const button = event.target.closest("[data-action]");
     if (!button) return;
     switch (button.dataset.action) {
         case "compare": void compare(); break;
+        case "load-demo": void loadDemoComparison(); break;
         case "open-export": state.exportOpen = true; state.copyStatus = ""; render(); break;
         case "close-export": state.exportOpen = false; state.copyStatus = ""; render(); break;
         case "dismiss-export":

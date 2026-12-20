@@ -63,6 +63,10 @@ To deploy only the frontend alongside an already-running server, download `pdf-c
 
 ## Using the comparison workspace
 
+The landing page includes an animated walkthrough of the synthetic contract fixtures in `server/test/resources/sample-pdfs`.
+Click or keyboard-activate the preview to load the sample PDFs and run a real comparison. This uploads both sample documents
+to the configured comparison server just like manually selected files; it does not use customer documents.
+
 - Add one PDF to **Before PDF** and one to **After PDF** by dropping each file into its upload zone or browsing for it.
 - Select **Compare PDFs** to upload both documents and run the server-side comparison.
 - Review results in side-by-side, overlay, text-diff, or PDF.js view. Navigate pages, zoom, fit, and pan around the pages.

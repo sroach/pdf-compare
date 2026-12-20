@@ -113,9 +113,10 @@ jobs:
           cp build/tasks/_server_executableJarJvm/server-jvm-executable.jar "pdf-compare-server-${GITHUB_REF_NAME}.jar"
       - name: Assemble standalone deployment package
         run: |
-          mkdir -p standalone-package/web
+          mkdir -p standalone-package/web/demo-assets
           cp build/tasks/_server_executableJarJvm/server-jvm-executable.jar standalone-package/server.jar
-          cp app/jsApp/index.html app/jsApp/app.js app/jsApp/api.js app/jsApp/highlights.js app/jsApp/report.js app/jsApp/styles.css app/jsApp/api-reference.html app/jsApp/openapi.yaml standalone-package/web/
+          cp app/jsApp/index.html app/jsApp/app.js app/jsApp/api.js app/jsApp/demo-files.js app/jsApp/highlights.js app/jsApp/report.js app/jsApp/styles.css app/jsApp/api-reference.html app/jsApp/openapi.yaml standalone-package/web/
+          cp -R app/jsApp/demo-assets/. standalone-package/web/demo-assets/
           printf '{"version":"%s"}\n' "${IMAGE_VERSION}" > standalone-package/web/version.json
           cp deploy/standalone-nginx.conf standalone-package/nginx.conf
           cp deploy/standalone-deployment.md standalone-package/README.md
@@ -123,8 +124,9 @@ jobs:
           tar -czf "pdf-compare-${GITHUB_REF_NAME}-standalone.tar.gz" -C standalone-package .
       - name: Assemble web deployment package
         run: |
-          mkdir -p web-package/web
-          cp app/jsApp/index.html app/jsApp/app.js app/jsApp/api.js app/jsApp/highlights.js app/jsApp/report.js app/jsApp/styles.css app/jsApp/api-reference.html app/jsApp/openapi.yaml web-package/web/
+          mkdir -p web-package/web/demo-assets
+          cp app/jsApp/index.html app/jsApp/app.js app/jsApp/api.js app/jsApp/demo-files.js app/jsApp/highlights.js app/jsApp/report.js app/jsApp/styles.css app/jsApp/api-reference.html app/jsApp/openapi.yaml web-package/web/
+          cp -R app/jsApp/demo-assets/. web-package/web/demo-assets/
           printf '{"version":"%s"}\n' "${IMAGE_VERSION}" > web-package/web/version.json
           cp deploy/standalone-nginx.conf web-package/nginx.conf
           cp deploy/web-deployment.md web-package/README.md
