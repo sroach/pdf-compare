@@ -1,0 +1,13 @@
+FROM eclipse-temurin:21-jdk AS build
+
+WORKDIR /workspace/mcp-service
+COPY mcp-service/ ./
+RUN ./mvnw --batch-mode package
+
+FROM eclipse-temurin:21-jre
+
+WORKDIR /app
+COPY --from=build /workspace/mcp-service/target/pdf-compare-mcp-service.jar /app/mcp-service.jar
+USER 10001:10001
+EXPOSE 8080
+ENTRYPOINT ["java", "-jar", "/app/mcp-service.jar"]

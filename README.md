@@ -172,7 +172,9 @@ scrape them from a trusted network rather than exposing `/metrics` through the p
 
 ## Testing
 
-Run the Kotlin project checks with `./kotlin test`, or `./kotlin test -m <module>` for a single module. Run the MCP service tests with `./mcp-service/mvnw --batch-mode -f mcp-service/pom.xml test`, and the frontend tests with `npm test --prefix app/jsApp` (Node.js 22+).
+Run the Kotlin project checks with `./kotlin test`, or `./kotlin test -m <module>` for a single module. Run the MCP service
+tests with `./mcp-service/mvnw --batch-mode -f mcp-service/pom.xml test`, and the frontend tests with
+`npm test --prefix app/jsApp` (Node.js 22+).
 
 ## License
 
