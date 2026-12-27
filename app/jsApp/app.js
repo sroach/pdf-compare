@@ -1,4 +1,4 @@
-import { comparePdfs, DEFAULT_COMPARE_URL, renderPage } from "./api.js";
+import { comparePdfs, createCorrelationId, DEFAULT_COMPARE_URL, renderPage } from "./api.js";
 import { getChangeItems, getChangePresentation, getPageChangeCount, getPageChangeDensity } from "./change-list.js";
 import { loadDemoPdfs } from "./demo-files.js";
 import { renderPageSurface } from "./highlights.js";
@@ -13,6 +13,7 @@ const state = {
     before: null,
     after: null,
     result: null,
+    correlationId: null,
     serverUrl: readServerUrl(),
     error: "",
     isComparing: false,
@@ -641,6 +642,7 @@ function chooseFile(side, file) {
     state.error = "";
     state.comparisonProgress = null;
     state.result = null;
+    state.correlationId = null;
     state.editingFiles = false;
     state.highResolutionPages.clear();
     state.pdfJsPages.clear();
@@ -674,6 +676,7 @@ async function compare() {
     }
     invalidatePageRenders();
     state.isComparing = true;
+    state.correlationId = createCorrelationId();
     state.comparisonProgress = { phase: "uploading", percent: null };
     state.error = "";
     state.result = null;
@@ -683,6 +686,7 @@ async function compare() {
     render();
     try {
         state.result = await comparePdfs(state.before, state.after, serverUrl, {
+            correlationId: state.correlationId,
             onProgress: updateComparisonProgress,
         });
         state.selectedPageIndex = 0;
@@ -709,7 +713,9 @@ async function loadHighResolutionPage(page) {
     state.highResolutionError = "";
     render();
     try {
-        const rendered = await renderPage(state.before, state.after, pageNumber, state.serverUrl.trim());
+        const rendered = await renderPage(state.before, state.after, pageNumber, state.serverUrl.trim(), undefined, {
+            correlationId: state.correlationId,
+        });
         if (requestId !== highResolutionRequest) return;
         state.highResolutionPages.set(pageNumber, rendered);
         while (state.highResolutionPages.size > 2) {

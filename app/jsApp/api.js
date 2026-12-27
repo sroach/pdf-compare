@@ -1,5 +1,20 @@
 export const DEFAULT_COMPARE_URL = "/compare?api-version=1";
 
+export function createCorrelationId() {
+    return globalThis.crypto.randomUUID();
+}
+
+function createRequestId() {
+    return globalThis.crypto.randomUUID();
+}
+
+function traceHeaders(correlationId, requestId) {
+    return {
+        ...(correlationId ? { "X-Correlation-ID": correlationId } : {}),
+        "X-Request-ID": requestId,
+    };
+}
+
 export function getRenderPageUrl(compareUrl) {
     const trimmedUrl = compareUrl.trim();
     const suffixIndex = trimmedUrl.search(/[?#]/);
@@ -33,7 +48,7 @@ export function readServerError(body) {
     }
 }
 
-async function postMultipart(url, fields, fetchImpl) {
+async function postMultipart(url, fields, fetchImpl, headers) {
     const formData = new FormData();
     for (const [name, value] of Object.entries(fields)) {
         formData.append(name, value);
@@ -41,7 +56,7 @@ async function postMultipart(url, fields, fetchImpl) {
 
     let response;
     try {
-        response = await fetchImpl(url, { method: "POST", body: formData });
+        response = await fetchImpl(url, { method: "POST", body: formData, headers });
     } catch {
         throw new Error("Could not reach the comparison server. Check the URL and server CORS configuration.");
     }
@@ -53,7 +68,7 @@ async function postMultipart(url, fields, fetchImpl) {
     return body;
 }
 
-function postMultipartWithProgress(url, fields, onProgress, requestFactory) {
+function postMultipartWithProgress(url, fields, onProgress, requestFactory, headers) {
     const formData = new FormData();
     for (const [name, value] of Object.entries(fields)) {
         formData.append(name, value);
@@ -62,6 +77,9 @@ function postMultipartWithProgress(url, fields, onProgress, requestFactory) {
     return new Promise((resolve, reject) => {
         const request = requestFactory();
         request.open("POST", url);
+        for (const [name, value] of Object.entries(headers)) {
+            request.setRequestHeader(name, value);
+        }
         request.upload.onprogress = (event) => {
             if (event.lengthComputable && event.total > 0) {
                 onProgress({ phase: "uploading", percent: Math.min(100, Math.round(event.loaded / event.total * 100)) });
@@ -85,17 +103,28 @@ function postMultipartWithProgress(url, fields, onProgress, requestFactory) {
 export async function comparePdfs(before, after, compareUrl, {
     onProgress = () => {},
     requestFactory = () => new XMLHttpRequest(),
+    correlationId,
+    requestId = createRequestId(),
 } = {}) {
-    const body = await postMultipartWithProgress(compareUrl, { before, after }, onProgress, requestFactory);
+    const body = await postMultipartWithProgress(
+        compareUrl,
+        { before, after },
+        onProgress,
+        requestFactory,
+        traceHeaders(correlationId, requestId),
+    );
     return parseComparisonResponse(body);
 }
 
-export async function renderPage(before, after, pageNumber, compareUrl, fetchImpl = fetch) {
+export async function renderPage(before, after, pageNumber, compareUrl, fetchImpl = fetch, {
+    correlationId,
+    requestId = createRequestId(),
+} = {}) {
     const body = await postMultipart(getRenderPageUrl(compareUrl), {
         before,
         after,
         pageNumber: String(pageNumber),
-    }, fetchImpl);
+    }, fetchImpl, traceHeaders(correlationId, requestId));
     const result = JSON.parse(body);
     if (!result || result.pageNumber !== pageNumber) {
         throw new Error("The server returned an invalid page render response");

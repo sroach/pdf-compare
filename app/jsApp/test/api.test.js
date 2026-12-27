@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
     comparePdfs,
+    createCorrelationId,
     DEFAULT_COMPARE_URL,
     getRenderPageUrl,
     parseComparisonResponse,
@@ -28,6 +29,11 @@ function mockRequestFactory({ status = 200, responseText = JSON.stringify(compar
         open(method, url) {
             this.method = method;
             this.url = url;
+        }
+
+        setRequestHeader(name, value) {
+            this.headers ??= {};
+            this.headers[name] = value;
         }
 
         send(body) {
@@ -63,6 +69,10 @@ test("given no saved endpoint when reading the default then it pins requests to 
     assert.equal(DEFAULT_COMPARE_URL, "/compare?api-version=1");
 });
 
+test("given a new comparison when creating its correlation ID then it returns a UUID", () => {
+    assert.match(createCorrelationId(), /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+});
+
 test("given a complete comparison response when parsing then it returns the server result", () => {
     assert.deepEqual(parseComparisonResponse(JSON.stringify(comparisonResponse)), comparisonResponse);
 });
@@ -81,6 +91,8 @@ test("given two PDFs when comparing then it reports upload and processing states
     const progress = [];
     const result = await comparePdfs("before.pdf", "after.pdf", "/compare", {
         requestFactory,
+        correlationId: "workflow-456",
+        requestId: "compare-123",
         onProgress: (state) => progress.push(state),
     });
     const request = getRequest();
@@ -88,6 +100,8 @@ test("given two PDFs when comparing then it reports upload and processing states
     assert.deepEqual(result, comparisonResponse);
     assert.equal(request.url, "/compare");
     assert.equal(request.method, "POST");
+    assert.equal(request.headers["X-Correlation-ID"], "workflow-456");
+    assert.equal(request.headers["X-Request-ID"], "compare-123");
     assert.equal(request.body.get("before"), "before.pdf");
     assert.equal(request.body.get("after"), "after.pdf");
     assert.deepEqual(progress, [
@@ -102,11 +116,27 @@ test("given a versioned render request when posting then it includes both PDFs a
     const result = await renderPage("before.pdf", "after.pdf", 2, DEFAULT_COMPARE_URL, async (url, options) => {
         request = { url, options };
         return new Response(JSON.stringify(page), { status: 200 });
-    });
+    }, { correlationId: "workflow-456", requestId: "render-789" });
 
     assert.deepEqual(result, page);
     assert.equal(request.url, "/render-page?api-version=1");
     assert.equal(request.options.body.get("pageNumber"), "2");
+    assert.equal(request.options.headers["X-Correlation-ID"], "workflow-456");
+    assert.equal(request.options.headers["X-Request-ID"], "render-789");
+});
+
+test("given successive requests when request IDs are generated then each request gets a fresh UUID", async () => {
+    const first = mockRequestFactory();
+    const second = mockRequestFactory();
+
+    await comparePdfs("before.pdf", "after.pdf", "/compare", { requestFactory: first.requestFactory });
+    await comparePdfs("before.pdf", "after.pdf", "/compare", { requestFactory: second.requestFactory });
+
+    const firstRequestId = first.getRequest().headers["X-Request-ID"];
+    const secondRequestId = second.getRequest().headers["X-Request-ID"];
+    assert.match(firstRequestId, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+    assert.match(secondRequestId, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+    assert.notEqual(firstRequestId, secondRequestId);
 });
 
 test("given a failed comparison response when comparing then it reports the server error", async () => {

@@ -8,6 +8,7 @@ import org.slf4j.LoggerFactory
 
 private val apiRequestLogger = LoggerFactory.getLogger("api-requests")
 private val requestIdPattern = Regex("[A-Za-z0-9._-]{1,64}")
+private val correlationIdPattern = Regex("[A-Za-z0-9._-]{1,64}")
 private val histogramBucketsSeconds = listOf(0.1, 0.5, 1.0, 5.0, 30.0)
 private val instrumentedRoutes = listOf("/compare", "/render-page")
 
@@ -22,7 +23,11 @@ internal suspend fun ApplicationCall.observeApiRequest(
     val requestId = request.headers["X-Request-ID"]
         ?.takeIf(requestIdPattern::matches)
         ?: UUID.randomUUID().toString()
+    val correlationId = request.headers["X-Correlation-ID"]
+        ?.takeIf(correlationIdPattern::matches)
+        ?: UUID.randomUUID().toString()
     response.headers.append("X-Request-ID", requestId)
+    response.headers.append("X-Correlation-ID", correlationId)
     val observation = ApiRequestObservation()
     val startedAtNanos = System.nanoTime()
     try {
@@ -36,9 +41,10 @@ internal suspend fun ApplicationCall.observeApiRequest(
             status >= 400 -> "client_error"
             else -> "success"
         }
-        val logMessage = "api_request request_id={} method={} route={} status={} duration_ms={} upload_bytes={} outcome={}"
+        val logMessage = "api_request request_id={} correlation_id={} method={} route={} status={} duration_ms={} upload_bytes={} outcome={}"
         val logArguments = arrayOf<Any?>(
             requestId,
+            correlationId,
             "POST",
             route,
             status,

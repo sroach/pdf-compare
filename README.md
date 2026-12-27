@@ -106,6 +106,11 @@ curl --fail-with-body -X POST 'http://localhost:8091/compare?api-version=1' \
   -F "after=@server/test/resources/sample-pdfs/text-changed.pdf;type=application/pdf"
 ```
 
+The browser creates a UUID `X-Correlation-ID` when a comparison starts and reuses it for that comparison and any subsequent
+`POST /render-page` requests. Each HTTP request also carries a new UUID `X-Request-ID`. These identifiers are diagnostic
+metadata, not user identity or authorization; API clients may supply the same headers, and the server generates a UUID
+when a value is missing or invalid.
+
 `POST /render-page?api-version=1` accepts the same two PDF fields plus a positive, one-based `pageNumber` in the aligned result. It
 returns higher-resolution page images for targeted inspection. The comparison response includes page counts, text and
 visual equality flags, page change summaries, text highlights, and Base64-encoded PNG previews/difference images; large
@@ -162,8 +167,9 @@ reverse-proxy example.
 - `GET /metrics` exposes Prometheus text-format request counters, duration histograms, and parsed upload-byte totals for
   `/compare` and `/render-page`. Metrics are process-local and reset on restart; scrape each instance and aggregate in
   your monitoring system. Restrict this endpoint at the API gateway.
-- Comparison requests accept a validated `X-Request-ID` or generate a UUID, echo it in the response, and log it with
-  route, status, duration, upload bytes, and outcome. Logs omit PDF contents, extracted text, and filenames. Container
+- Comparison requests accept validated `X-Request-ID` and `X-Correlation-ID` values or generate UUIDs, echo both in the
+  response, and log them with route, status, duration, upload bytes, and outcome. The correlation ID groups requests for
+  one UI comparison; it is not included in metric labels. Logs omit PDF contents, extracted text, and filenames. Container
   logs go to standard output; the standalone systemd deployment can be inspected with `journalctl` as described in
   [`deploy/standalone-deployment.md`](./deploy/standalone-deployment.md).
 

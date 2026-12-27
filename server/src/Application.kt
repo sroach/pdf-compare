@@ -23,7 +23,9 @@ fun Application.module() {
         allowMethod(HttpMethod.Post)
         allowHeader(HttpHeaders.ContentType)
         allowHeader("X-Request-ID")
+        allowHeader("X-Correlation-ID")
         exposeHeader("X-Request-ID")
+        exposeHeader("X-Correlation-ID")
     }
     routing {
         get("/") {

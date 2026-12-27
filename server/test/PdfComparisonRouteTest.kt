@@ -105,6 +105,36 @@ class PdfComparisonRouteTest {
     }
 
     @Test
+    fun `given a correlation ID when compared then it is echoed with the request ID`() = testApplication {
+        application { module() }
+        val pdf = samplePdf("reference.pdf")
+
+        val response = client.post("/compare") {
+            header("X-Request-ID", "request-test-123")
+            header("X-Correlation-ID", "workflow-test-456")
+            setBody(multipart(pdf, pdf))
+        }
+
+        assertEquals(HttpStatusCode.OK, response.status)
+        assertEquals("request-test-123", response.headers["X-Request-ID"])
+        assertEquals("workflow-test-456", response.headers["X-Correlation-ID"])
+    }
+
+    @Test
+    fun `given an invalid correlation ID when compared then it is replaced with a generated ID`() = testApplication {
+        application { module() }
+        val pdf = samplePdf("reference.pdf")
+
+        val response = client.post("/compare") {
+            header("X-Correlation-ID", "invalid correlation id")
+            setBody(multipart(pdf, pdf))
+        }
+
+        assertEquals(HttpStatusCode.OK, response.status)
+        assertTrue(response.headers["X-Correlation-ID"].orEmpty().matches(Regex("[0-9a-f-]{36}")))
+    }
+
+    @Test
     fun `given changed text when compared then text and visual differences are reported`() = testApplication {
         application { module() }
 
